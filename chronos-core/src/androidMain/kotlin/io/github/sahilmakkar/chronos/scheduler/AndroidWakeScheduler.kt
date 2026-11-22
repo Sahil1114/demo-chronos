@@ -117,7 +117,6 @@ internal class AndroidWakeScheduler(
             .forEach { workManager.cancelUniqueWork(uniqueWorkName = it) }
     }
 
-    // getWorkInfosForUniqueWorkFlow requires work-runtime 2.8.0 or newer; verify the version in libs.versions.toml.
     private suspend fun runningWakeNames(): Set<String> =
         WAKE_WORK_NAMES
             .filter { name ->

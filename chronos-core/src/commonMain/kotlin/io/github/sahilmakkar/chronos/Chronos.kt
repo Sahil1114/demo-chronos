@@ -32,10 +32,9 @@ import kotlinx.coroutines.flow.Flow
  *
  * ### Example Initialization:
  * ```kotlin
- * val registry = WorkerRegistry().apply {
- *     register("DownloadWorker") { input -> DownloadWorker(input) }
- * }
- * Chronos.initialize(PlatformSupport(context), registry)
+ * ChronosWorkers.registerGeneratedWorkers()
+ * ChronosWorkers.register(className = "DownloadWorker") { input -> DownloadWorker(input) }
+ * Chronos.initialize(support = PlatformSupport(context))
  * ```
  *
  * ### Example Usage:
@@ -204,12 +203,10 @@ public interface Chronos : AutoCloseable {
  * If a Chronos instance is already initialized, calling this will replace it and shut down the previous instance.
  *
  * @param support Platform-specific environment bindings (such as `Context` on Android).
- * @param registry Worker registry containing registered worker factories.
  * @return The newly initialized [Chronos] singleton instance.
  */
 public expect fun Chronos.Companion.initialize(
     support: PlatformSupport,
-    registry: WorkerRegistry,
 ): Chronos
 
 /**

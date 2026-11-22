@@ -5,13 +5,15 @@ import io.github.sahilmakkar.chronos.registerGeneratedWorkers
 import io.github.sahilmakkar.chronos.task.TaskResult
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
+import io.github.sahilmakkar.chronos.worker.ChronosWorkers
 import io.github.sahilmakkar.chronos.worker.TaskWorker
-import io.github.sahilmakkar.chronos.worker.WorkerRegistry
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
 @RegisterWorker
-class SampleSuccessWorker(inputData: TaskData) : TaskWorker(inputData = inputData) {
+class SampleSuccessWorker(
+    inputData: TaskData,
+) : TaskWorker(inputData = inputData) {
     override suspend fun doWork(): TaskResult {
         setProgress(data = taskDataOf("status" to "Working: step 1/2"))
         delay(duration = 1000.milliseconds)
@@ -22,7 +24,9 @@ class SampleSuccessWorker(inputData: TaskData) : TaskWorker(inputData = inputDat
 }
 
 @RegisterWorker
-class SampleFailureWorker(inputData: TaskData) : TaskWorker(inputData = inputData) {
+class SampleFailureWorker(
+    inputData: TaskData,
+) : TaskWorker(inputData = inputData) {
     override suspend fun doWork(): TaskResult {
         setProgress(data = taskDataOf("status" to "Processing..."))
         delay(duration = 1500.milliseconds)
@@ -31,7 +35,9 @@ class SampleFailureWorker(inputData: TaskData) : TaskWorker(inputData = inputDat
 }
 
 @RegisterWorker
-class SampleRetryWorker(inputData: TaskData) : TaskWorker(inputData = inputData) {
+class SampleRetryWorker(
+    inputData: TaskData,
+) : TaskWorker(inputData = inputData) {
     override suspend fun doWork(): TaskResult {
         setProgress(data = taskDataOf("status" to "Attempting run..."))
         delay(duration = 1000.milliseconds)
@@ -39,8 +45,6 @@ class SampleRetryWorker(inputData: TaskData) : TaskWorker(inputData = inputData)
     }
 }
 
-fun createSampleRegistry(): WorkerRegistry {
-    return WorkerRegistry().apply {
-        registerGeneratedWorkers()
-    }
+fun registerSampleWorkers() {
+    ChronosWorkers.registerGeneratedWorkers()
 }

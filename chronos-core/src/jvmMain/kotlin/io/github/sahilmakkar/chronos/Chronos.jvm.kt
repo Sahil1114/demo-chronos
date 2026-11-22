@@ -9,6 +9,7 @@ import io.github.sahilmakkar.chronos.scheduler.ChronosTaskCanceller
 import io.github.sahilmakkar.chronos.scheduler.ChronosTaskEnqueuer
 import io.github.sahilmakkar.chronos.storage.RoomTaskStore
 import io.github.sahilmakkar.chronos.storage.createRoomDatabase
+import io.github.sahilmakkar.chronos.worker.ChronosWorkers
 import io.github.sahilmakkar.chronos.worker.WorkerRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,14 +23,16 @@ import kotlinx.coroutines.SupervisorJob
  * and publishes the singleton instance accessible via [Chronos.Companion.instance].
  *
  * @param support JVM platform support provider.
- * @param registry Worker registry containing registered worker factories.
  * @return The initialized [Chronos] engine instance.
  */
 public actual fun Chronos.Companion.initialize(
     support: PlatformSupport,
-    registry: WorkerRegistry,
 ): Chronos {
-    val impl = buildJvmChronos(support = support, registry = registry)
+    val impl =
+        buildJvmChronos(
+            support = support,
+            registry = ChronosWorkers.registry,
+        )
     ChronosRegistry.set(instance = impl)
     return impl
 }

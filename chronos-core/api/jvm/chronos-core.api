@@ -4,8 +4,8 @@ public abstract interface class io/github/sahilmakkar/chronos/Chronos : java/lan
 	public abstract fun cancelTaskById (Ljava/lang/String;)V
 	public abstract fun cancelTaskByTag (Ljava/lang/String;)V
 	public abstract fun enqueue (Lio/github/sahilmakkar/chronos/task/TaskChain;)V
-	public abstract fun enqueuePeriodicTask (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/UniqueTaskPolicy;Lio/github/sahilmakkar/chronos/task/request/PeriodicTaskRequest;)V
-	public abstract fun enqueueTask (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/UniqueTaskPolicy;Lio/github/sahilmakkar/chronos/task/request/OneTimeTaskRequest;)V
+	public abstract fun enqueuePeriodicTask (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;Lio/github/sahilmakkar/chronos/task/request/PeriodicTaskRequest;)V
+	public abstract fun enqueueTask (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;Lio/github/sahilmakkar/chronos/task/request/OneTimeTaskRequest;)V
 	public abstract fun getRegistry ()Lio/github/sahilmakkar/chronos/worker/WorkerRegistry;
 	public abstract fun observeTask (Ljava/lang/String;)Lkotlinx/coroutines/flow/Flow;
 	public abstract fun observeTasksByTag (Ljava/lang/String;)Lkotlinx/coroutines/flow/Flow;
@@ -23,7 +23,7 @@ public final class io/github/sahilmakkar/chronos/ChronosKt {
 }
 
 public final class io/github/sahilmakkar/chronos/Chronos_jvmKt {
-	public static final fun initialize (Lio/github/sahilmakkar/chronos/Chronos$Companion;Lio/github/sahilmakkar/chronos/PlatformSupport;Lio/github/sahilmakkar/chronos/worker/WorkerRegistry;)Lio/github/sahilmakkar/chronos/Chronos;
+	public static final fun initialize (Lio/github/sahilmakkar/chronos/Chronos$Companion;Lio/github/sahilmakkar/chronos/PlatformSupport;)Lio/github/sahilmakkar/chronos/Chronos;
 }
 
 public final class io/github/sahilmakkar/chronos/PlatformSupport {
@@ -228,13 +228,13 @@ public final class io/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy
 	public static fun values ()[Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;
 }
 
-public final class io/github/sahilmakkar/chronos/task/policy/UniqueTaskPolicy : java/lang/Enum {
-	public static final field APPEND Lio/github/sahilmakkar/chronos/task/policy/UniqueTaskPolicy;
-	public static final field KEEP Lio/github/sahilmakkar/chronos/task/policy/UniqueTaskPolicy;
-	public static final field REPLACE Lio/github/sahilmakkar/chronos/task/policy/UniqueTaskPolicy;
+public final class io/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy : java/lang/Enum {
+	public static final field APPEND Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;
+	public static final field KEEP Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;
+	public static final field REPLACE Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lio/github/sahilmakkar/chronos/task/policy/UniqueTaskPolicy;
-	public static fun values ()[Lio/github/sahilmakkar/chronos/task/policy/UniqueTaskPolicy;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;
+	public static fun values ()[Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;
 }
 
 public final class io/github/sahilmakkar/chronos/task/request/OneTimeTaskRequest : io/github/sahilmakkar/chronos/task/request/TaskRequest {
@@ -327,6 +327,12 @@ public abstract class io/github/sahilmakkar/chronos/task/request/TaskRequestBuil
 	protected fun validateSpecific ()V
 }
 
+public final class io/github/sahilmakkar/chronos/worker/ChronosWorkers {
+	public static final field INSTANCE Lio/github/sahilmakkar/chronos/worker/ChronosWorkers;
+	public final fun isRegistered (Ljava/lang/String;)Z
+	public final fun register (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+}
+
 public abstract class io/github/sahilmakkar/chronos/worker/TaskWorker {
 	public fun <init> ()V
 	public fun <init> (Lio/github/sahilmakkar/chronos/task/model/TaskData;)V
@@ -339,6 +345,7 @@ public abstract class io/github/sahilmakkar/chronos/worker/TaskWorker {
 public final class io/github/sahilmakkar/chronos/worker/WorkerRegistry {
 	public fun <init> ()V
 	public final fun createWorker (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/model/TaskData;)Lio/github/sahilmakkar/chronos/worker/TaskWorker;
+	public final fun isRegistered (Ljava/lang/String;)Z
 	public final fun register (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
 }
 

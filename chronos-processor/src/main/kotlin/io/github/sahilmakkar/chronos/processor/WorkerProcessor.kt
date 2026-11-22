@@ -1,7 +1,13 @@
 package io.github.sahilmakkar.chronos.processor
 
-import com.google.devtools.ksp.processing.*
-import com.google.devtools.ksp.symbol.*
+import com.google.devtools.ksp.processing.CodeGenerator
+import com.google.devtools.ksp.processing.Dependencies
+import com.google.devtools.ksp.processing.KSPLogger
+import com.google.devtools.ksp.processing.Resolver
+import com.google.devtools.ksp.processing.SymbolProcessor
+import com.google.devtools.ksp.symbol.KSAnnotated
+import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSType
 
 /**
  * KSP [SymbolProcessor] that discovers [@RegisterWorker][io.github.sahilmakkar.chronos.RegisterWorker]
@@ -15,9 +21,14 @@ import com.google.devtools.ksp.symbol.*
  * ```kotlin
  * package io.github.sahilmakkar.chronos
  *
+ * import io.github.sahilmakkar.chronos.worker.ChronosWorkers
  * import io.github.sahilmakkar.chronos.worker.WorkerRegistry
  *
  * fun WorkerRegistry.registerGeneratedWorkers() {
+ *     register("com.example.ImageUploadWorker") { ImageUploadWorker(it) }
+ * }
+ *
+ * fun ChronosWorkers.registerGeneratedWorkers() {
  *     register("com.example.ImageUploadWorker") { ImageUploadWorker(it) }
  * }
  * ```
@@ -32,9 +43,8 @@ import com.google.devtools.ksp.symbol.*
  */
 internal class WorkerProcessor(
     private val codeGenerator: CodeGenerator,
-    private val logger: KSPLogger
+    private val logger: KSPLogger,
 ) : SymbolProcessor {
-
     /**
      * Inspects the compilation symbols for `@RegisterWorker` annotations and emits `GeneratedWorkers.kt`.
      *
@@ -53,28 +63,35 @@ internal class WorkerProcessor(
 
         if (workers.isEmpty()) return emptyList()
 
-        val file = codeGenerator.createNewFile(
-            dependencies = Dependencies(
-                aggregating = false,
-                sources = workers.mapNotNull { it.containingFile }.toTypedArray()
-            ),
-            packageName = "io.github.sahilmakkar.chronos",
-            fileName = "GeneratedWorkers"
-        )
+        val file =
+            codeGenerator.createNewFile(
+                dependencies =
+                    Dependencies(
+                        aggregating = false,
+                        sources = workers.mapNotNull { it.containingFile }.toTypedArray(),
+                    ),
+                packageName = "io.github.sahilmakkar.chronos",
+                fileName = "GeneratedWorkers",
+            )
 
         file.writer().use { writer ->
             writer.write("package io.github.sahilmakkar.chronos\n\n")
+            writer.write("import io.github.sahilmakkar.chronos.worker.ChronosWorkers\n")
             writer.write("import io.github.sahilmakkar.chronos.worker.WorkerRegistry\n\n")
             writer.write("fun WorkerRegistry.registerGeneratedWorkers() {\n")
             for (worker in workers) {
                 val qualifiedName = worker.qualifiedName?.asString()
                 if (qualifiedName == null) {
-                    logger.warn(message = "Skipping @RegisterWorker class with no qualified name", symbol = worker)
+                    logger.warn(
+                        message = "Skipping @RegisterWorker class with no qualified name",
+                        symbol = worker,
+                    )
                     continue
                 }
-                val annotation = worker.annotations.firstOrNull {
-                    it.shortName.asString() == "RegisterWorker"
-                }
+                val annotation =
+                    worker.annotations.firstOrNull {
+                        it.shortName.asString() == "RegisterWorker"
+                    }
 
                 var hasCustomFactory = false
                 val factoryArg = annotation?.arguments?.firstOrNull { it.name?.asString() == "factory" }
@@ -88,6 +105,31 @@ internal class WorkerProcessor(
 
                 if (hasCustomFactory) {
                     logger.info(message = "$qualifiedName uses a custom factory, register manually")
+                    writer.write("    // $qualifiedName uses a custom factory, register manually\n")
+                } else {
+                    writer.write("    register(\"$qualifiedName\") { $qualifiedName(it) }\n")
+                }
+            }
+            writer.write("}\n\n")
+            writer.write("fun ChronosWorkers.registerGeneratedWorkers() {\n")
+            for (worker in workers) {
+                val qualifiedName = worker.qualifiedName?.asString() ?: continue
+                val annotation =
+                    worker.annotations.firstOrNull {
+                        it.shortName.asString() == "RegisterWorker"
+                    }
+
+                var hasCustomFactory = false
+                val factoryArg = annotation?.arguments?.firstOrNull { it.name?.asString() == "factory" }
+                val factoryValue = factoryArg?.value
+                if (factoryValue is KSType) {
+                    val typeName = factoryValue.declaration.qualifiedName?.asString()
+                    if (typeName != null && typeName != "kotlin.Any") {
+                        hasCustomFactory = true
+                    }
+                }
+
+                if (hasCustomFactory) {
                     writer.write("    // $qualifiedName uses a custom factory, register manually\n")
                 } else {
                     writer.write("    register(\"$qualifiedName\") { $qualifiedName(it) }\n")

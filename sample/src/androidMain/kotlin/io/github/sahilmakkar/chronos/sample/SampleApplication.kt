@@ -8,9 +8,9 @@ import io.github.sahilmakkar.chronos.initialize
 class SampleApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        registerSampleWorkers()
         Chronos.initialize(
             support = PlatformSupport(context = this),
-            registry = createSampleRegistry()
         )
     }
 }

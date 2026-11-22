@@ -6,8 +6,8 @@ import kotlin.reflect.KClass
  * Annotates a [io.github.sahilmakkar.chronos.worker.TaskWorker] class for automatic code generation and registration by KSP.
  *
  * During compilation, the `chronos-processor` scans for `@RegisterWorker` annotations and generates
- * the `WorkerRegistry.registerGeneratedWorkers()` extension function, eliminating the need to write
- * manual worker registration boilerplate or rely on runtime reflection.
+ * the `ChronosWorkers.registerGeneratedWorkers()` and `WorkerRegistry.registerGeneratedWorkers()` extension functions,
+ * eliminating the need to write manual worker registration boilerplate or rely on runtime reflection.
  *
  * ### Example:
  * ```kotlin
@@ -28,5 +28,5 @@ import kotlin.reflect.KClass
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.SOURCE)
 public annotation class RegisterWorker(
-    val factory: KClass<*> = Any::class
+    val factory: KClass<*> = Any::class,
 )

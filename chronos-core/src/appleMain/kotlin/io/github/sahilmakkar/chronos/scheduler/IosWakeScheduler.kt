@@ -1,5 +1,6 @@
 package io.github.sahilmakkar.chronos.scheduler
 
+import io.github.sahilmakkar.chronos.scheduler.IosWakeScheduler.Companion.RETRY_WAKE_SEC
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
 import io.github.sahilmakkar.chronos.task.TaskState
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -70,16 +71,18 @@ internal class IosWakeScheduler(
      */
     fun register() {
         if (!hasBundle()) return
+
         if (!isIdentifierPermitted()) {
-            println(
+            error(
                 "Chronos: $BG_TASK_ID is not listed under BGTaskSchedulerPermittedIdentifiers in Info.plist; " +
                     "background wakes are disabled.",
             )
-            return
         }
+
         active = this
         if (handlerRegistered) return
         handlerRegistered = true
+
         BGTaskScheduler.sharedScheduler.registerForTaskWithIdentifier(
             identifier = BG_TASK_ID,
             usingQueue = null,

@@ -10,6 +10,7 @@ import io.github.sahilmakkar.chronos.scheduler.ChronosTaskEnqueuer
 import io.github.sahilmakkar.chronos.scheduler.IosWakeScheduler
 import io.github.sahilmakkar.chronos.storage.RoomTaskStore
 import io.github.sahilmakkar.chronos.storage.createRoomDatabase
+import io.github.sahilmakkar.chronos.worker.ChronosWorkers
 import io.github.sahilmakkar.chronos.worker.WorkerRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,14 +24,16 @@ import kotlinx.coroutines.SupervisorJob
  * initializes [IosConstraintVerifier], and publishes the singleton instance accessible via [Chronos.Companion.instance].
  *
  * @param support Apple platform support provider.
- * @param registry Worker registry containing registered worker factories.
  * @return The initialized [Chronos] engine instance.
  */
 public actual fun Chronos.Companion.initialize(
     support: PlatformSupport,
-    registry: WorkerRegistry,
 ): Chronos {
-    val impl = buildIosChronos(support = support, registry = registry)
+    val impl =
+        buildIosChronos(
+            support = support,
+            registry = ChronosWorkers.registry,
+        )
     ChronosRegistry.set(instance = impl)
     return impl
 }
@@ -65,6 +68,7 @@ internal fun buildIosChronos(
             onWake = { coordinator.runPendingTasks() },
             onExpired = { coordinator.sweepOrphans() },
         )
+
     coordinator =
         TaskCoordinator(
             db = db,
@@ -80,6 +84,7 @@ internal fun buildIosChronos(
             db = db,
             scheduler = wakeScheduler,
         )
+
     val enqueuer =
         ChronosTaskEnqueuer(
             db = db,
@@ -87,7 +92,14 @@ internal fun buildIosChronos(
             coordinator = coordinator,
             wakeScheduler = wakeScheduler,
         )
-    val canceller = ChronosTaskCanceller(db = db, coroutineScope = coroutineScope, wakeScheduler = wakeScheduler)
+
+    val canceller =
+        ChronosTaskCanceller(
+            db = db,
+            coroutineScope = coroutineScope,
+            wakeScheduler = wakeScheduler,
+        )
+
     val taskStore = RoomTaskStore(dao = db.taskDao())
 
     return ChronosEngine(

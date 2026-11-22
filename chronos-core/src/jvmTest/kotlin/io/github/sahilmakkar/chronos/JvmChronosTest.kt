@@ -7,8 +7,8 @@ import io.github.sahilmakkar.chronos.task.model.TaskInfo
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
+import io.github.sahilmakkar.chronos.worker.ChronosWorkers
 import io.github.sahilmakkar.chronos.worker.TaskWorker
-import io.github.sahilmakkar.chronos.worker.WorkerRegistry
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -24,7 +24,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
 class JvmChronosTest {
-    private lateinit var registry: WorkerRegistry
     private lateinit var chronos: Chronos
 
     class SuccessWorker(
@@ -35,19 +34,18 @@ class JvmChronosTest {
 
     @BeforeTest
     fun setUp() {
+        ChronosWorkers.reset()
         cleanDbFiles()
-        registry =
-            WorkerRegistry().apply {
-                register(className = "io.github.sahilmakkar.chronos.JvmChronosTest.SuccessWorker") {
-                    SuccessWorker(data = it)
-                }
-            }
-        chronos = Chronos.initialize(support = PlatformSupport(), registry = registry)
+        ChronosWorkers.register(className = "io.github.sahilmakkar.chronos.JvmChronosTest.SuccessWorker") {
+            SuccessWorker(data = it)
+        }
+        chronos = Chronos.initialize(support = PlatformSupport())
     }
 
     @AfterTest
     fun tearDown() {
         Chronos.shutdown()
+        ChronosWorkers.reset()
         cleanDbFiles()
     }
 

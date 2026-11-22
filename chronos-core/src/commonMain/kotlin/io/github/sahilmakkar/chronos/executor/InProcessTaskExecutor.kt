@@ -4,7 +4,6 @@ import io.github.sahilmakkar.chronos.port.TaskExecutor
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
 import io.github.sahilmakkar.chronos.storage.TaskEntity
 import io.github.sahilmakkar.chronos.task.TaskResult
-import io.github.sahilmakkar.chronos.task.TaskState
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.model.toJson
@@ -24,9 +23,8 @@ import kotlinx.coroutines.withTimeout
  */
 internal class InProcessTaskExecutor(
     private val db: ChronosDatabase,
-    private val registry: WorkerRegistry
+    private val registry: WorkerRegistry,
 ) : TaskExecutor {
-
     /**
      * Instantiates and runs the worker for [entity], delivering [inputData] and returning the execution outcome.
      *
@@ -42,17 +40,28 @@ internal class InProcessTaskExecutor(
      * @param inputData Input parameters passed to the worker.
      * @return Result of worker execution.
      */
-    override suspend fun execute(entity: TaskEntity, inputData: TaskData): TaskResult {
-        val worker = try {
-            registry.createWorker(className = entity.workerClassName, inputData = inputData)
-        } catch (e: Exception) {
-            return TaskResult.Failure(outputData = taskDataOf("error" to "Worker not registered: ${entity.workerClassName}"))
-        }
+    override suspend fun execute(
+        entity: TaskEntity,
+        inputData: TaskData,
+    ): TaskResult {
+        val worker =
+            try {
+                registry.createWorker(className = entity.workerClassName, inputData = inputData)
+            } catch (e: Exception) {
+                return TaskResult.Failure(
+                    outputData =
+                        taskDataOf(
+                            "error" to
+                                "Worker not registered: ${entity.workerClassName}. Ensure workers are registered before task execution " +
+                                "(e.g. in Application.onCreate on Android or at application launch on iOS).",
+                        ),
+                )
+            }
 
         worker.setProgressListener { progress ->
             db.taskDao().updateTaskProgress(
                 id = entity.id,
-                progressJson = progress.toJson()
+                progressJson = progress.toJson(),
             )
         }
 
@@ -65,17 +74,19 @@ internal class InProcessTaskExecutor(
             }
         } catch (e: TimeoutCancellationException) {
             TaskResult.Failure(
-                outputData = taskDataOf(
-                    "error" to "Task timed out after ${entity.timeoutMs}ms"
-                )
+                outputData =
+                    taskDataOf(
+                        "error" to "Task timed out after ${entity.timeoutMs}ms",
+                    ),
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             TaskResult.Failure(
-                outputData = taskDataOf(
-                    "error" to (e.message ?: "Execution failed")
-                )
+                outputData =
+                    taskDataOf(
+                        "error" to (e.message ?: "Execution failed"),
+                    ),
             )
         }
     }

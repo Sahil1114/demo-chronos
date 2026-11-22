@@ -136,11 +136,17 @@ internal class TaskCoordinator(
                                     claimable = listOf(TaskState.ENQUEUED, TaskState.RETRYING),
                                     nowMs = nowMs,
                                 )
+
                             if (claimed == 0) return@withPermit
 
-                            passMutex.withLock { claimedInPass++ }
+                            passMutex.withLock {
+                                claimedInPass++
+                            }
+
                             val attemptCount = entity.runAttemptCount + 1
+
                             db.taskDao().updateRunAttemptCount(id = entity.id, count = attemptCount)
+
                             val runningEntity =
                                 entity.copy(
                                     state = TaskState.RUNNING,
@@ -149,7 +155,13 @@ internal class TaskCoordinator(
 
                             try {
                                 val inputData = TaskData.fromJson(json = runningEntity.inputDataJson)
-                                val result = taskExecutor.execute(entity = runningEntity, inputData = inputData)
+
+                                val result =
+                                    taskExecutor.execute(
+                                        entity = runningEntity,
+                                        inputData = inputData,
+                                    )
+
                                 handleResult(entity = runningEntity, result = result)
                             } catch (e: CancellationException) {
                                 withContext(NonCancellable) {

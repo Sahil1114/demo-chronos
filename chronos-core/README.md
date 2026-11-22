@@ -53,17 +53,27 @@ Chronos maintains a process-wide singleton accessed via `Chronos.instance`:
 
 ## Getting Started
 
-### 1. Initialization
+### 1. Worker Registration and Initialization
 
-Initialize the `Chronos` singleton during your application startup:
+Workers must be registered in the process-wide `ChronosWorkers` registry at application startup before any background tasks execute. On Android, register workers in `Application.onCreate`. On iOS, register workers in your app entry point (`App.init`) before launch finishes, because a background wake by the OS (`BGTaskScheduler` or `WorkManager`) can start the process without launching any UI.
+
+Registration is independent of `Chronos.initialize(support)`, but must complete before tasks are executed.
+
+```kotlin
+// 1. Register generated workers (via KSP) or manual workers
+ChronosWorkers.registerGeneratedWorkers()
+ChronosWorkers.register(className = "com.example.SyncWorker") { input -> SyncWorker(input) }
+
+// 2. Initialize Chronos
+Chronos.initialize(support = PlatformSupport(context = applicationContext))
+```
 
 #### Android
 ```kotlin
-// In your Application class or Jetpack Startup Initializer:
-val registry = WorkerRegistry().apply {
-    register("com.example.SyncWorker") { inputData -> SyncWorker(inputData) }
-}
-Chronos.initialize(PlatformSupport(context = applicationContext), registry)
+// In your Application class (e.g. Application.onCreate):
+ChronosWorkers.registerGeneratedWorkers()
+ChronosWorkers.register(className = "com.example.SyncWorker") { inputData -> SyncWorker(inputData) }
+Chronos.initialize(support = PlatformSupport(context = this))
 ```
 
 #### Apple (iOS)
@@ -85,6 +95,13 @@ struct iOSApp: App {
 }
 ```
 
+In your Kotlin iOS setup (`initChronos`):
+```kotlin
+ChronosWorkers.registerGeneratedWorkers()
+ChronosWorkers.register(className = "com.example.SyncWorker") { inputData -> SyncWorker(inputData) }
+Chronos.initialize(support = PlatformSupport())
+```
+
 In your iOS `Info.plist`, configure `BGTaskSchedulerPermittedIdentifiers` and background execution modes:
 ```xml
 <key>BGTaskSchedulerPermittedIdentifiers</key>
@@ -100,13 +117,12 @@ In your iOS `Info.plist`, configure `BGTaskSchedulerPermittedIdentifiers` and ba
 
 #### JVM Desktop
 ```kotlin
-val registry = WorkerRegistry().apply {
-    register("com.example.SyncWorker") { inputData -> SyncWorker(inputData) }
-}
-Chronos.initialize(PlatformSupport, registry)
+ChronosWorkers.registerGeneratedWorkers()
+ChronosWorkers.register(className = "com.example.SyncWorker") { inputData -> SyncWorker(inputData) }
+Chronos.initialize(support = PlatformSupport())
 ```
 
-> **Tip:** You can also use the compile-time `chronos-processor` (KSP) to automatically generate worker registrations via `@RegisterWorker`.
+> **Tip:** You can use the compile-time `chronos-processor` (KSP) to automatically generate worker registrations via `@RegisterWorker` and call `ChronosWorkers.registerGeneratedWorkers()`.
 
 ---
 

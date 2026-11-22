@@ -8,7 +8,8 @@ import io.github.sahilmakkar.chronos.instance
 import platform.UIKit.UIViewController
 
 fun initChronos() {
-    Chronos.initialize(support = PlatformSupport(), registry = createSampleRegistry())
+    registerSampleWorkers()
+    Chronos.initialize(support = PlatformSupport())
 }
 
 fun MainViewController(): UIViewController = ComposeUIViewController {

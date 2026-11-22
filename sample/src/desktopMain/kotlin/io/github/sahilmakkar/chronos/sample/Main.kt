@@ -9,8 +9,8 @@ import io.github.sahilmakkar.chronos.PlatformSupport
 import io.github.sahilmakkar.chronos.initialize
 
 fun main() = application {
-    val registry = remember { createSampleRegistry() }
-    val chronos = remember { Chronos.initialize(support = PlatformSupport(), registry = registry) }
+    registerSampleWorkers()
+    val chronos = remember { Chronos.initialize(support = PlatformSupport()) }
 
     DisposableEffect(Unit) {
         onDispose { chronos.close() }

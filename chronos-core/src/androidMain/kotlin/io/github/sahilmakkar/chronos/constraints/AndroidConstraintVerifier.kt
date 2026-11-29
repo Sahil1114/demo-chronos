@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
+import android.os.StatFs
 import io.github.sahilmakkar.chronos.AndroidNetworkChecker
 import io.github.sahilmakkar.chronos.port.NetworkChecker
 import io.github.sahilmakkar.chronos.storage.TaskEntity
@@ -16,6 +17,7 @@ import kotlin.time.Clock
  * Interrogates Android framework system services:
  * - [android.net.ConnectivityManager] via [AndroidNetworkChecker] for active and unmetered network links.
  * - [BatteryManager] and sticky [Intent.ACTION_BATTERY_CHANGED] broadcasts for charging status and capacity.
+ * - [StatFs] on the app's internal data directory for available storage (> 100MB).
  *
  * @param context Android application context used to query system managers.
  * @param networkChecker Network connectivity verifier. Defaults to [AndroidNetworkChecker].
@@ -24,20 +26,20 @@ import kotlin.time.Clock
 internal class AndroidConstraintVerifier(
     private val context: Context,
     networkChecker: NetworkChecker = AndroidNetworkChecker(context = context),
-    clock: Clock = Clock.System
+    clock: Clock = Clock.System,
 ) : BaseConstraintVerifier(networkChecker = networkChecker, clock = clock) {
-
     /**
      * Checks if all constraints defined on [entity] are met on Android.
      *
      * @param entity The task record containing constraints to check.
      * @return `true` if all constraints pass; `false` otherwise.
      */
-    override fun isSatisfied(entity: TaskEntity): Boolean {
+    override suspend fun isSatisfied(entity: TaskEntity): Boolean {
         if (!verifyTimeWindow(entity = entity)) return false
         if (!verifyNetwork(entity = entity)) return false
         if (entity.requiresCharging && !isCharging()) return false
         if (entity.requiresBatteryNotLow && !isBatteryNotLow()) return false
+        if (entity.requiresStorageNotLow && !isStorageNotLow()) return false
         return true
     }
 
@@ -50,7 +52,8 @@ internal class AndroidConstraintVerifier(
      */
     private fun isCharging(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            val batteryManager =
+                context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
             if (batteryManager?.isCharging == true) return true
         }
         val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -76,10 +79,31 @@ internal class AndroidConstraintVerifier(
         val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
         if (level >= 0 && scale > 0) {
             val pct = (level * 100) / scale
-            return pct > 15
+            return pct > LOW_BATTERY_PERCENT
         }
         val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-        val capacity = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100
-        return capacity > 15
+        val capacity =
+            batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100
+        return capacity > LOW_BATTERY_PERCENT
+    }
+
+    /**
+     * Checks whether available space on the app's internal data partition exceeds 100MB.
+     *
+     * @return `true` if free space exceeds 100MB, or if it cannot be determined; `false` otherwise.
+     */
+    private fun isStorageNotLow(): Boolean {
+
+        val available =
+            runCatching {
+                StatFs(context.filesDir.absolutePath).availableBytes
+            }.getOrNull() ?: return true
+
+        return available > MIN_FREE_STORAGE_BYTES
+    }
+
+    private companion object {
+        const val LOW_BATTERY_PERCENT = 15
+        const val MIN_FREE_STORAGE_BYTES = 100_000_000L
     }
 }

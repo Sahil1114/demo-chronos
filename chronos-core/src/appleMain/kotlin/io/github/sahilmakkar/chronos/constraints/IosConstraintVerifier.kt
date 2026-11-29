@@ -3,6 +3,8 @@ package io.github.sahilmakkar.chronos.constraints
 import io.github.sahilmakkar.chronos.port.NetworkChecker
 import io.github.sahilmakkar.chronos.storage.TaskEntity
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSystemFreeSize
 import platform.Foundation.NSHomeDirectory
@@ -24,54 +26,46 @@ import kotlin.time.Clock
  */
 internal class IosConstraintVerifier(
     networkChecker: NetworkChecker,
-    clock: Clock = Clock.System
+    clock: Clock = Clock.System,
 ) : BaseConstraintVerifier(networkChecker = networkChecker, clock = clock) {
-
-    /**
-     * Ensures battery monitoring is activated on [UIDevice.currentDevice].
-     */
-    private fun ensureBatteryMonitoring() {
-        if (!UIDevice.currentDevice.batteryMonitoringEnabled) {
-            UIDevice.currentDevice.batteryMonitoringEnabled = true
-        }
-    }
-
     /**
      * Checks if all constraints defined on [entity] are met on iOS.
      *
      * @param entity The task record containing constraints to verify.
      * @return `true` if all constraints pass; `false` otherwise.
      */
-    override fun isSatisfied(entity: TaskEntity): Boolean {
+    override suspend fun isSatisfied(entity: TaskEntity): Boolean {
         if (!verifyNetwork(entity = entity)) return false
-        if (entity.requiresCharging && !isCharging()) return false
-        if (entity.requiresBatteryNotLow && !isBatteryNotLow()) return false
+        if (entity.requiresCharging || entity.requiresBatteryNotLow) {
+            val battery = readBattery()
+            if (entity.requiresCharging && !battery.isCharging) return false
+            if (entity.requiresBatteryNotLow && !battery.isNotLow) return false
+        }
         if (entity.requiresStorageNotLow && !isStorageNotLow()) return false
         if (!verifyTimeWindow(entity = entity)) return false
         return true
     }
 
-    /**
-     * Queries [UIDevice.batteryState] to determine if the iOS device is actively plugged into external power.
-     *
-     * @return `true` if charging or full; `false` otherwise.
-     */
-    private fun isCharging(): Boolean {
-        ensureBatteryMonitoring()
-        val state = UIDevice.currentDevice.batteryState
-        return state == UIDeviceBatteryState.UIDeviceBatteryStateCharging ||
-                state == UIDeviceBatteryState.UIDeviceBatteryStateFull
-    }
+    private suspend fun readBattery(): BatterySnapshot =
+        withContext(Dispatchers.Main) {
+            val device = UIDevice.currentDevice
+            if (!device.batteryMonitoringEnabled) {
+                device.batteryMonitoringEnabled = true
+            }
+            BatterySnapshot(state = device.batteryState, level = device.batteryLevel)
+        }
 
-    /**
-     * Verifies whether iOS battery level is not low (>= 20%).
-     *
-     * @return `true` if battery level is 20% or higher, or unknown; `false` if below 20%.
-     */
-    private fun isBatteryNotLow(): Boolean {
-        ensureBatteryMonitoring()
-        val level = UIDevice.currentDevice.batteryLevel
-        return level !in 0.0f..<0.20f
+    private data class BatterySnapshot(
+        val state: UIDeviceBatteryState,
+        val level: Float,
+    ) {
+        val isCharging: Boolean
+            get() =
+                state == UIDeviceBatteryState.UIDeviceBatteryStateCharging ||
+                    state == UIDeviceBatteryState.UIDeviceBatteryStateFull
+
+        val isNotLow: Boolean
+            get() = level !in 0.0f..<LOW_BATTERY_THRESHOLD
     }
 
     /**
@@ -81,12 +75,18 @@ internal class IosConstraintVerifier(
      */
     @OptIn(ExperimentalForeignApi::class)
     private fun isStorageNotLow(): Boolean {
-        val attributes = NSFileManager.defaultManager.attributesOfFileSystemForPath(
-            NSHomeDirectory(),
-            error = null
-        )
+        val attributes =
+            NSFileManager.defaultManager.attributesOfFileSystemForPath(
+                NSHomeDirectory(),
+                error = null,
+            )
         val freeSize =
             (attributes?.get(NSFileSystemFreeSize) as? NSNumber)?.longLongValue ?: return true
-        return freeSize > 100_000_000L
+        return freeSize > MIN_FREE_STORAGE_BYTES
+    }
+
+    private companion object {
+        const val LOW_BATTERY_THRESHOLD = 0.20f
+        const val MIN_FREE_STORAGE_BYTES = 100_000_000L
     }
 }

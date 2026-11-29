@@ -11,7 +11,6 @@ import io.github.sahilmakkar.chronos.storage.TaskEntity
  * specified execution prerequisites are met.
  */
 internal interface ConstraintVerifier {
-
     /**
      * Checks whether all constraints defined on [entity] are currently satisfied.
      *
@@ -28,5 +27,5 @@ internal interface ConstraintVerifier {
      * @return `true` if all constraints are satisfied or if no constraints were specified;
      *   `false` if at least one constraint is currently violated.
      */
-    fun isSatisfied(entity: TaskEntity): Boolean
+    suspend fun isSatisfied(entity: TaskEntity): Boolean
 }

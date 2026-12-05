@@ -4,8 +4,6 @@ public abstract interface class io/github/sahilmakkar/chronos/Chronos : java/lan
 	public abstract fun cancelTaskById (Ljava/lang/String;)V
 	public abstract fun cancelTaskByName (Ljava/lang/String;)V
 	public abstract fun cancelTaskByTag (Ljava/lang/String;)V
-	public abstract fun enqueue (Lio/github/sahilmakkar/chronos/task/TaskChain;)V
-	public fun enqueue (Lio/github/sahilmakkar/chronos/task/TaskContinuation;)V
 	public abstract fun enqueue (Lio/github/sahilmakkar/chronos/task/TaskGraph;)V
 	public abstract fun enqueuePeriodicTask (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;Lio/github/sahilmakkar/chronos/task/request/PeriodicTaskRequest;)V
 	public abstract fun enqueueTask (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;Lio/github/sahilmakkar/chronos/task/request/OneTimeTaskRequest;)V
@@ -23,10 +21,6 @@ public abstract interface class io/github/sahilmakkar/chronos/Chronos : java/lan
 public final class io/github/sahilmakkar/chronos/Chronos$Companion {
 }
 
-public final class io/github/sahilmakkar/chronos/Chronos$DefaultImpls {
-	public static fun enqueue (Lio/github/sahilmakkar/chronos/Chronos;Lio/github/sahilmakkar/chronos/task/TaskContinuation;)V
-}
-
 public final class io/github/sahilmakkar/chronos/ChronosJobService : android/app/job/JobService {
 	public fun <init> ()V
 	public fun onDestroy ()V
@@ -36,9 +30,9 @@ public final class io/github/sahilmakkar/chronos/ChronosJobService : android/app
 
 public final class io/github/sahilmakkar/chronos/ChronosKt {
 	public static final fun awaitTask (Lio/github/sahilmakkar/chronos/Chronos;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static final fun beginWith (Lio/github/sahilmakkar/chronos/Chronos;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;)Lio/github/sahilmakkar/chronos/task/TaskChain;
-	public static final fun beginWith (Lio/github/sahilmakkar/chronos/Chronos;Ljava/util/List;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
 	public static final fun getInstance (Lio/github/sahilmakkar/chronos/Chronos$Companion;)Lio/github/sahilmakkar/chronos/Chronos;
+	public static final fun graph (Lio/github/sahilmakkar/chronos/Chronos;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
+	public static final fun graph (Lio/github/sahilmakkar/chronos/Chronos;Ljava/util/List;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
 	public static final fun setForTesting (Lio/github/sahilmakkar/chronos/Chronos$Companion;Lio/github/sahilmakkar/chronos/Chronos;)V
 	public static final fun shutdown (Lio/github/sahilmakkar/chronos/Chronos$Companion;)V
 }
@@ -65,40 +59,6 @@ public final class io/github/sahilmakkar/chronos/task/DagValidator {
 	public final fun validate (Ljava/util/List;Ljava/util/List;)V
 }
 
-public final class io/github/sahilmakkar/chronos/task/TaskChain {
-	public static final field Companion Lio/github/sahilmakkar/chronos/task/TaskChain$Companion;
-	public fun <init> (Ljava/util/List;Ljava/util/List;)V
-	public final fun getFailurePolicies ()Ljava/util/List;
-	public final fun getRequests ()Ljava/util/List;
-	public final fun then (Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskChain;
-	public final fun then (Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
-	public static synthetic fun then$default (Lio/github/sahilmakkar/chronos/task/TaskChain;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskChain;
-	public static synthetic fun then$default (Lio/github/sahilmakkar/chronos/task/TaskChain;Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
-	public final fun toContinuation ()Lio/github/sahilmakkar/chronos/task/TaskContinuation;
-	public final fun toTaskGraph ()Lio/github/sahilmakkar/chronos/task/TaskGraph;
-}
-
-public final class io/github/sahilmakkar/chronos/task/TaskChain$Companion {
-	public final fun start (Lio/github/sahilmakkar/chronos/task/request/TaskRequest;)Lio/github/sahilmakkar/chronos/task/TaskChain;
-}
-
-public final class io/github/sahilmakkar/chronos/task/TaskContinuation {
-	public static final field Companion Lio/github/sahilmakkar/chronos/task/TaskContinuation$Companion;
-	public final fun getLeafTasks ()Ljava/util/List;
-	public final fun then (Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
-	public final fun then (Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
-	public static synthetic fun then$default (Lio/github/sahilmakkar/chronos/task/TaskContinuation;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
-	public static synthetic fun then$default (Lio/github/sahilmakkar/chronos/task/TaskContinuation;Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
-	public final fun toTaskGraph ()Lio/github/sahilmakkar/chronos/task/TaskGraph;
-}
-
-public final class io/github/sahilmakkar/chronos/task/TaskContinuation$Companion {
-	public final fun combine (Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
-	public static synthetic fun combine$default (Lio/github/sahilmakkar/chronos/task/TaskContinuation$Companion;Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
-	public final fun start (Lio/github/sahilmakkar/chronos/task/request/TaskRequest;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
-	public final fun start (Ljava/util/List;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
-}
-
 public final class io/github/sahilmakkar/chronos/task/TaskDependencyEdge {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -116,12 +76,27 @@ public final class io/github/sahilmakkar/chronos/task/TaskDependencyEdge {
 }
 
 public final class io/github/sahilmakkar/chronos/task/TaskGraph {
+	public static final field Companion Lio/github/sahilmakkar/chronos/task/TaskGraph$Companion;
 	public fun <init> (Ljava/util/List;Ljava/util/List;)V
 	public synthetic fun <init> (Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun followedBy (Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
+	public final fun followedBy (Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
+	public static synthetic fun followedBy$default (Lio/github/sahilmakkar/chronos/task/TaskGraph;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
+	public static synthetic fun followedBy$default (Lio/github/sahilmakkar/chronos/task/TaskGraph;Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
 	public final fun getEdges ()Ljava/util/List;
+	public final fun getLeafTasks ()Ljava/util/List;
 	public final fun getTasks ()Ljava/util/List;
 	public final fun isEmpty ()Z
 	public final fun topologicalOrder ()Ljava/util/List;
+}
+
+public final class io/github/sahilmakkar/chronos/task/TaskGraph$Companion {
+	public final fun merge (Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
+	public final fun merge ([Lio/github/sahilmakkar/chronos/task/TaskGraph;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
+	public static synthetic fun merge$default (Lio/github/sahilmakkar/chronos/task/TaskGraph$Companion;Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
+	public static synthetic fun merge$default (Lio/github/sahilmakkar/chronos/task/TaskGraph$Companion;[Lio/github/sahilmakkar/chronos/task/TaskGraph;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
+	public final fun of (Lio/github/sahilmakkar/chronos/task/request/TaskRequest;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
+	public final fun of (Ljava/util/List;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
 }
 
 public final class io/github/sahilmakkar/chronos/task/TaskGraphBuilder {

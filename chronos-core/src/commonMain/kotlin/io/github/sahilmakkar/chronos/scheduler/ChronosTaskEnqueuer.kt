@@ -8,7 +8,6 @@ import io.github.sahilmakkar.chronos.storage.TaskEntity
 import io.github.sahilmakkar.chronos.storage.TaskTagEntity
 import io.github.sahilmakkar.chronos.storage.mapper.toEntity
 import io.github.sahilmakkar.chronos.task.DagValidator
-import io.github.sahilmakkar.chronos.task.TaskChain
 import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.TaskState
 import io.github.sahilmakkar.chronos.task.policy.DependentTaskPolicy
@@ -167,18 +166,6 @@ internal class ChronosTaskEnqueuer(
                 coordinator.runPendingTasks()
             }
         }
-    }
-
-    /**
-     * Enqueues a sequential [TaskChain] within a single atomic database transaction.
-     *
-     * Tasks, tags, and parent-child dependency edges are persisted simultaneously.
-     *
-     * @param chain The chained sequence of task requests.
-     */
-    override fun enqueue(chain: TaskChain) {
-        if (chain.requests.isEmpty()) return
-        enqueue(graph = chain.toTaskGraph())
     }
 
     /**

@@ -112,7 +112,7 @@ internal data class TaskTagEntity(
 )
 
 /**
- * Room entity representing parent-child dependency edges within a [io.github.sahilmakkar.chronos.task.TaskChain].
+ * Room entity representing parent-child dependency edges within a [io.github.sahilmakkar.chronos.task.TaskGraph].
  *
  * @property parentTaskId The ID of the preceding task that must succeed before the child runs.
  * @property childTaskId The ID of the dependent task waiting for parent completion.

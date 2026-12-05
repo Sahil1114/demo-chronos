@@ -19,7 +19,7 @@ public sealed class TaskResult {
      * Indicates that the worker completed its execution successfully.
      *
      * Transitions the task to [TaskState.SUCCEEDED], stores [outputData] in the database,
-     * triggers any downstream dependent tasks waiting in a [TaskChain], and reschedules recurring
+     * triggers any downstream dependent tasks waiting in a [TaskGraph], and reschedules recurring
      * runs if the task is periodic.
      *
      * @property outputData Optional key-value payload containing results or telemetry produced by the worker.
@@ -30,7 +30,7 @@ public sealed class TaskResult {
      * Indicates that the worker encountered an unrecoverable failure.
      *
      * Transitions the task to [TaskState.FAILED] and persists [outputData] for diagnostic inspection.
-     * If the task is part of a [TaskChain], downstream tasks are halted or continued depending on
+     * If the task is part of a [TaskGraph], downstream tasks are halted or continued depending on
      * [io.github.sahilmakkar.chronos.task.policy.DependentTaskPolicy].
      *
      * If the task is a [io.github.sahilmakkar.chronos.task.request.PeriodicTaskRequest], the task is

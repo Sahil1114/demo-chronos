@@ -5,7 +5,6 @@ import io.github.sahilmakkar.chronos.port.TaskCanceller
 import io.github.sahilmakkar.chronos.port.TaskEnqueuer
 import io.github.sahilmakkar.chronos.port.TaskStore
 import io.github.sahilmakkar.chronos.scheduler.WakeScheduler
-import io.github.sahilmakkar.chronos.task.TaskChain
 import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.model.TaskInfo
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
@@ -62,8 +61,6 @@ internal class ChronosEngine(
         policy: ExistingTaskPolicy,
         request: PeriodicTaskRequest,
     ) = enqueuer.enqueuePeriodicTask(name = name, policy = policy, request = request)
-
-    override fun enqueue(chain: TaskChain) = enqueuer.enqueue(chain = chain)
 
     override fun enqueue(graph: TaskGraph) = enqueuer.enqueue(graph = graph)
 

@@ -1,7 +1,5 @@
 package io.github.sahilmakkar.chronos
 
-import io.github.sahilmakkar.chronos.task.TaskChain
-import io.github.sahilmakkar.chronos.task.TaskContinuation
 import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.model.TaskInfo
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
@@ -56,7 +54,7 @@ import kotlinx.coroutines.flow.first
  * @see TaskRequest
  * @see OneTimeTaskRequest
  * @see PeriodicTaskRequest
- * @see TaskChain
+ * @see TaskGraph
  * @see io.github.sahilmakkar.chronos.worker.TaskWorker
  */
 public interface Chronos : AutoCloseable {
@@ -101,42 +99,16 @@ public interface Chronos : AutoCloseable {
     )
 
     /**
-     * Enqueues a sequential chain of dependent tasks.
-     *
-     * Tasks in the chain are inserted in a single database transaction. Downstream tasks remain
-     * in the [io.github.sahilmakkar.chronos.task.TaskState.ENQUEUED] state until their immediate parent task
-     * reaches [io.github.sahilmakkar.chronos.task.TaskState.SUCCEEDED].
-     *
-     * If a parent task fails or exhausts its retry attempts, downstream tasks are handled according to the
-     * [io.github.sahilmakkar.chronos.task.policy.DependentTaskPolicy] specified when constructing the chain step.
-     *
-     * @param chain The task chain definition specifying the ordered list of task requests and failure policies.
-     * @see TaskChain
-     * @see Chronos.beginWith
-     */
-    public fun enqueue(chain: TaskChain)
-
-    /**
      * Enqueues a Directed Acyclic Graph (DAG) of dependent tasks in a single atomic database transaction.
      *
-     * Supports arbitrary fan-out, fan-in, diamond, and multi-root topologies. Each downstream task
-     * remains [io.github.sahilmakkar.chronos.task.TaskState.ENQUEUED] until all of its incoming parent
-     * dependency edges are satisfied.
+     * Supports sequential chains, arbitrary fan-out, fan-in, diamond, and multi-root topologies.
+     * Each downstream task remains [io.github.sahilmakkar.chronos.task.TaskState.ENQUEUED] until all
+     * of its incoming parent dependency edges are satisfied.
      *
      * @param graph The validated DAG specifying task nodes and dependency edges.
      * @see TaskGraph
-     * @see TaskContinuation
      */
     public fun enqueue(graph: TaskGraph)
-
-    /**
-     * Enqueues a fluent [TaskContinuation] by converting it into a validated [TaskGraph].
-     *
-     * @param continuation The continuation DAG builder to materialize and enqueue.
-     * @throws io.github.sahilmakkar.chronos.task.CyclicDependencyException if a cycle is detected.
-     * @see TaskContinuation
-     */
-    public fun enqueue(continuation: TaskContinuation): Unit = enqueue(graph = continuation.toTaskGraph())
 
     /**
      * Cancels an individual task by its unique canonical ID.
@@ -294,23 +266,24 @@ public fun Chronos.Companion.shutdown(): Unit = ChronosRegistry.clear()
 public fun Chronos.Companion.setForTesting(instance: Chronos): Unit = ChronosRegistry.set(instance = instance)
 
 /**
- * Begins a fluent task execution chain starting with the specified task request.
+ * Creates a fluent [TaskGraph] starting with the specified task request.
  *
- * Additional sequential task steps can be chained onto the returned [TaskChain] using [TaskChain.then].
+ * Additional sequential or parallel steps can be chained onto the returned [TaskGraph] using [TaskGraph.followedBy]
+ * and merged with other branches via [TaskGraph.merge].
  *
  * ### Example:
  * ```kotlin
- * chronos.beginWith(downloadTask)
- *     .then(processTask)
- *     .then(uploadTask)
- *     .also { chain -> chronos.enqueue(chain) }
+ * chronos.graph(downloadTask)
+ *     .followedBy(processTask)
+ *     .followedBy(uploadTask)
+ *     .also { graph -> chronos.enqueue(graph) }
  * ```
  *
- * @param request The initial task request to run first in the sequence.
- * @return A new single-step [TaskChain] starting with [request].
- * @see TaskChain
+ * @param request The initial task request to run first in the graph.
+ * @return A new single-node [TaskGraph] starting with [request].
+ * @see TaskGraph
  */
-public fun Chronos.beginWith(request: TaskRequest): TaskChain = TaskChain.start(request = request)
+public fun Chronos.graph(request: TaskRequest): TaskGraph = TaskGraph.of(request = request)
 
 /**
  * Suspends until the task with [id] reaches a terminal state (`SUCCEEDED`, `FAILED`, or `CANCELLED`),
@@ -319,13 +292,13 @@ public fun Chronos.beginWith(request: TaskRequest): TaskChain = TaskChain.start(
 public suspend fun Chronos.awaitTask(id: String): TaskInfo? = observeTask(id = id).first { info -> info == null || info.isFinished }
 
 /**
- * Begins a parallel DAG continuation starting with the specified batch of root [requests].
+ * Creates a parallel [TaskGraph] starting with the specified batch of root [requests].
  *
- * Additional steps can be chained via [TaskContinuation.then] and combined with other branches
- * via [TaskContinuation.combine].
+ * Additional steps can be chained via [TaskGraph.followedBy] and merged with other branches
+ * via [TaskGraph.merge].
  *
  * @param requests Initial root task requests that execute concurrently with no upstream parents.
- * @return A new [TaskContinuation] whose frontier consists of [requests].
- * @see TaskContinuation
+ * @return A new [TaskGraph] whose [TaskGraph.leafTasks] consist of [requests].
+ * @see TaskGraph
  */
-public fun Chronos.beginWith(requests: List<TaskRequest>): TaskContinuation = TaskContinuation.start(requests = requests)
+public fun Chronos.graph(requests: List<TaskRequest>): TaskGraph = TaskGraph.of(requests = requests)

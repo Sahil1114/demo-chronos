@@ -1,6 +1,7 @@
 package io.github.sahilmakkar.chronos
 
-import io.github.sahilmakkar.chronos.task.TaskChain
+import io.github.sahilmakkar.chronos.task.TaskDependencyEdge
+import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.TaskResult
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.policy.BackoffPolicy
@@ -136,43 +137,46 @@ class TaskRequestTest {
     }
 
     @Test
-    fun testThenDoesNotMutateOriginalChain() {
+    fun testFollowedByDoesNotMutateOriginalGraph() {
         val r1 = sampleRequest()
         val r2 = sampleRequest()
 
-        val chain1 = TaskChain.start(r1)
-        val chain2 = chain1.then(r2, DependentTaskPolicy.STOP_ON_FAILURE)
+        val graph1 = TaskGraph.of(r1)
+        val graph2 = graph1.followedBy(r2, DependentTaskPolicy.STOP_ON_FAILURE)
 
-        assertEquals(1, chain1.requests.size)
-        assertEquals(0, chain1.failurePolicies.size)
+        assertEquals(1, graph1.tasks.size)
+        assertEquals(0, graph1.edges.size)
 
-        assertEquals(2, chain2.requests.size)
-        assertEquals(1, chain2.failurePolicies.size)
-        assertEquals(DependentTaskPolicy.STOP_ON_FAILURE, chain2.failurePolicies.first())
+        assertEquals(2, graph2.tasks.size)
+        assertEquals(1, graph2.edges.size)
+        assertEquals(
+            TaskDependencyEdge(r1.id, r2.id, DependentTaskPolicy.STOP_ON_FAILURE),
+            graph2.edges.first(),
+        )
     }
 
     @Test
-    fun testFailurePoliciesSizeEqualsRequestsMinusOne() {
+    fun testSequentialFollowedByRecordsEdgePoliciesInOrder() {
         val r1 = sampleRequest()
         val r2 = sampleRequest()
         val r3 = sampleRequest()
         val r4 = sampleRequest()
 
-        val chain = TaskChain.start(r1)
-            .then(r2, DependentTaskPolicy.STOP_ON_FAILURE)
-            .then(r3, DependentTaskPolicy.CONTINUE_ON_FAILURE)
-            .then(r4, DependentTaskPolicy.STOP_ON_FAILURE)
+        val graph = TaskGraph.of(r1)
+            .followedBy(r2, DependentTaskPolicy.STOP_ON_FAILURE)
+            .followedBy(r3, DependentTaskPolicy.CONTINUE_ON_FAILURE)
+            .followedBy(r4, DependentTaskPolicy.STOP_ON_FAILURE)
 
-        assertEquals(4, chain.requests.size)
-        assertEquals(3, chain.failurePolicies.size)
-        assertEquals(chain.requests.size - 1, chain.failurePolicies.size)
+        assertEquals(4, graph.tasks.size)
+        assertEquals(3, graph.edges.size)
+        assertEquals(graph.tasks.size - 1, graph.edges.size)
         assertEquals(
             listOf(
                 DependentTaskPolicy.STOP_ON_FAILURE,
                 DependentTaskPolicy.CONTINUE_ON_FAILURE,
                 DependentTaskPolicy.STOP_ON_FAILURE
             ),
-            chain.failurePolicies
+            graph.edges.map { it.failurePolicy }
         )
     }
 }

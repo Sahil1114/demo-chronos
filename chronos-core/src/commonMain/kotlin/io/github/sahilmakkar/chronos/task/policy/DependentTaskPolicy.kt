@@ -3,9 +3,9 @@ package io.github.sahilmakkar.chronos.task.policy
 /**
  * Policy defining how failure of a parent task in an execution chain affects downstream dependent tasks.
  *
- * Configured per dependency edge when appending tasks to a [io.github.sahilmakkar.chronos.task.TaskChain].
+ * Configured per dependency edge when appending tasks to a [io.github.sahilmakkar.chronos.task.TaskGraph].
  *
- * @see io.github.sahilmakkar.chronos.task.TaskChain.then
+ * @see io.github.sahilmakkar.chronos.task.TaskGraph.followedBy
  */
 public enum class DependentTaskPolicy {
     /**

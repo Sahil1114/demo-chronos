@@ -2,8 +2,6 @@ package io.github.sahilmakkar.chronos
 
 import io.github.sahilmakkar.chronos.task.CyclicDependencyException
 import io.github.sahilmakkar.chronos.task.DagValidator
-import io.github.sahilmakkar.chronos.task.TaskChain
-import io.github.sahilmakkar.chronos.task.TaskContinuation
 import io.github.sahilmakkar.chronos.task.TaskDependencyEdge
 import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.TaskResult
@@ -137,7 +135,7 @@ class DagApiAndValidatorTest {
     }
 
     @Test
-    fun `TaskContinuation beginWith list and then list builds fan-out and fan-in`() = runTest {
+    fun `TaskGraph graph list and followedBy list builds fan-out and fan-in`() = runTest {
         val chronos = TestChronos(
             registry = WorkerRegistry().apply {
                 register(NoOpWorker::class.qualifiedName!!) { NoOpWorker(it) }
@@ -149,11 +147,10 @@ class DagApiAndValidatorTest {
         val mid2 = newTask("mid2")
         val finalTask = newTask("final")
 
-        val continuation = chronos.beginWith(listOf(r1, r2))
-            .then(listOf(mid1, mid2))
-            .then(finalTask, onFailure = DependentTaskPolicy.CONTINUE_ON_FAILURE)
+        val graph = chronos.graph(listOf(r1, r2))
+            .followedBy(listOf(mid1, mid2))
+            .followedBy(finalTask, onFailure = DependentTaskPolicy.CONTINUE_ON_FAILURE)
 
-        val graph = continuation.toTaskGraph()
         assertEquals(5, graph.tasks.size)
         assertEquals(
             setOf(
@@ -167,28 +164,28 @@ class DagApiAndValidatorTest {
             graph.edges.toSet(),
         )
 
-        chronos.enqueue(continuation)
+        chronos.enqueue(graph)
         assertEquals(5, chronos.enqueuedRequests.size)
         chronos.runPendingTasksNow()
         assertEquals(TaskState.SUCCEEDED, chronos.observeTask(finalTask.id).first()?.state)
     }
 
     @Test
-    fun `TaskContinuation combine supports shared diamond ancestors and failure policy`() {
+    fun `TaskGraph merge supports shared diamond ancestors and failure policy`() {
         val root = newTask("root")
         val left = newTask("left")
         val right = newTask("right")
         val join = newTask("join")
 
-        val c1 = TaskContinuation.start(root).then(left)
-        val c2 = TaskContinuation.start(root).then(right)
+        val g1 = TaskGraph.of(root).followedBy(left)
+        val g2 = TaskGraph.of(root).followedBy(right)
 
-        val combined = TaskContinuation.combine(
-            continuations = listOf(c1, c2),
+        val graph = TaskGraph.merge(
+            g1,
+            g2,
             onFailure = DependentTaskPolicy.CONTINUE_ON_FAILURE,
-        ).then(join)
+        ).followedBy(join)
 
-        val graph = combined.toTaskGraph()
         assertEquals(4, graph.tasks.size)
         assertEquals(
             setOf(
@@ -202,22 +199,21 @@ class DagApiAndValidatorTest {
     }
 
     @Test
-    fun `TaskChain converts to TaskGraph and supports branching via then list`() {
+    fun `TaskGraph supports sequential chaining and branching via followedBy list`() {
         val a = newTask("a")
         val b = newTask("b")
         val c = newTask("c")
         val d = newTask("d")
 
-        val chain = TaskChain.start(a)
-            .then(b, onFailure = DependentTaskPolicy.CONTINUE_ON_FAILURE)
-        val linearGraph = chain.toTaskGraph()
+        val linearGraph = TaskGraph.of(a)
+            .followedBy(b, onFailure = DependentTaskPolicy.CONTINUE_ON_FAILURE)
         assertEquals(listOf(a, b), linearGraph.tasks)
         assertEquals(
             listOf(TaskDependencyEdge(a.id, b.id, DependentTaskPolicy.CONTINUE_ON_FAILURE)),
             linearGraph.edges,
         )
 
-        val branchedGraph = chain.then(listOf(c, d)).toTaskGraph()
+        val branchedGraph = linearGraph.followedBy(listOf(c, d))
         assertEquals(4, branchedGraph.tasks.size)
         assertEquals(
             setOf(

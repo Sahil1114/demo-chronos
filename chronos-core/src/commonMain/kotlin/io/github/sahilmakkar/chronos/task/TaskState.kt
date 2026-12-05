@@ -30,7 +30,7 @@ public enum class TaskState {
      *
      * A task in this state will remain pending until:
      * 1. Any configured initial delay has elapsed (`scheduledAt <= now`).
-     * 2. All parent tasks in a [TaskChain] have completed successfully.
+     * 2. All parent tasks in a [TaskGraph] have completed successfully.
      * 3. All configured [io.github.sahilmakkar.chronos.task.constraints.EnvironmentConstraints] are satisfied.
      */
     ENQUEUED,

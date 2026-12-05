@@ -13,7 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.sahilmakkar.chronos.Chronos
-import io.github.sahilmakkar.chronos.beginWith
+import io.github.sahilmakkar.chronos.graph
 import io.github.sahilmakkar.chronos.task.policy.BackoffPolicy
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
@@ -133,10 +133,8 @@ fun App(chronos: Chronos) {
                                     .Builder(workerClass = SampleSuccessWorker::class)
                                     .addTag(tag = "sample-task")
                                     .build()
-                            // TaskChain has no enqueue() of its own -- the chain goes through
-                            // chronos.enqueue(chain), same as everywhere else it's used.
                             chronos.enqueue(
-                                chain = chronos.beginWith(request = req1).then(request = req2),
+                                graph = chronos.graph(request = req1).followedBy(request = req2),
                             )
                         },
                         modifier = Modifier.weight(1f),

@@ -1,7 +1,6 @@
 package io.github.sahilmakkar.chronos.testing
 
 import io.github.sahilmakkar.chronos.Chronos
-import io.github.sahilmakkar.chronos.task.TaskChain
 import io.github.sahilmakkar.chronos.task.TaskDependencyEdge
 import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.TaskResult
@@ -221,15 +220,6 @@ public class TestChronos @JvmOverloads constructor(
     private fun detachName(name: String) {
         val toDetach = taskNames.filter { (_, uniqueName) -> uniqueName == name }.keys.toList()
         toDetach.forEach { taskNames.remove(it) }
-    }
-
-    /**
-     * Enqueues all requests and dependency edges belonging to a sequential [TaskChain].
-     *
-     * @param chain The task chain containing sequential requests and failure policies.
-     */
-    public override fun enqueue(chain: TaskChain) {
-        enqueue(graph = chain.toTaskGraph())
     }
 
     /**

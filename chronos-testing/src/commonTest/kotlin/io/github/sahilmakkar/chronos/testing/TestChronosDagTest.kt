@@ -1,7 +1,6 @@
 package io.github.sahilmakkar.chronos.testing
 
-import io.github.sahilmakkar.chronos.task.TaskChain
-import io.github.sahilmakkar.chronos.task.TaskContinuation
+import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.TaskResult
 import io.github.sahilmakkar.chronos.task.TaskState
 import io.github.sahilmakkar.chronos.task.buildTaskGraph
@@ -185,13 +184,13 @@ class TestChronosDagTest {
                     .setInputData(taskDataOf("staticKey" to "final"))
                     .build()
 
-            val continuation =
-                TaskContinuation
-                    .start(taskA)
-                    .then(listOf(taskB, taskC))
-                    .then(taskD)
+            val graph =
+                TaskGraph
+                    .of(taskA)
+                    .followedBy(listOf(taskB, taskC))
+                    .followedBy(taskD)
 
-            chronos.enqueue(continuation)
+            chronos.enqueue(graph)
             chronos.runPendingTasksNow()
 
             assertNotNull(dInput)
@@ -278,13 +277,12 @@ class TestChronosDagTest {
                     .setInputData(taskDataOf("dOwn" to "yes"))
                     .build()
 
-            val branchB = TaskContinuation.start(taskA).then(taskB)
-            val branchC = TaskContinuation.start(taskA).then(taskC)
+            val branchB = TaskGraph.of(taskA).followedBy(taskB)
+            val branchC = TaskGraph.of(taskA).followedBy(taskC)
             val graph =
-                TaskContinuation
-                    .combine(listOf(branchB, branchC), onFailure = DependentTaskPolicy.CONTINUE_ON_FAILURE)
-                    .then(taskD)
-                    .toTaskGraph()
+                TaskGraph
+                    .merge(branchB, branchC, onFailure = DependentTaskPolicy.CONTINUE_ON_FAILURE)
+                    .followedBy(taskD)
 
             chronos.enqueue(graph)
             chronos.runPendingTasksNow()
@@ -524,9 +522,9 @@ class TestChronosDagTest {
 
             val taskA = OneTimeTaskRequest.Builder(WorkerA::class).build()
             val taskB = OneTimeTaskRequest.Builder(WorkerB::class).build()
-            val chain = TaskChain.start(taskA).then(taskB)
+            val graph = TaskGraph.of(taskA).followedBy(taskB)
 
-            chronos.enqueue(chain)
+            chronos.enqueue(graph)
             chronos.runPendingTasksNow()
 
             assertEquals(listOf("A"), executed)
@@ -568,13 +566,13 @@ class TestChronosDagTest {
                     .setInputData(taskDataOf("fallback" to "yes"))
                     .build()
 
-            val chain =
-                TaskChain
-                    .start(taskA)
-                    .then(taskB, onFailure = DependentTaskPolicy.STOP_ON_FAILURE)
-                    .then(taskC, onFailure = DependentTaskPolicy.CONTINUE_ON_FAILURE)
+            val graph =
+                TaskGraph
+                    .of(taskA)
+                    .followedBy(taskB, onFailure = DependentTaskPolicy.STOP_ON_FAILURE)
+                    .followedBy(taskC, onFailure = DependentTaskPolicy.CONTINUE_ON_FAILURE)
 
-            chronos.enqueue(chain)
+            chronos.enqueue(graph)
             chronos.runPendingTasksNow()
 
             assertEquals(TaskState.SUCCEEDED, chronos.getTask(taskA.id)?.state)

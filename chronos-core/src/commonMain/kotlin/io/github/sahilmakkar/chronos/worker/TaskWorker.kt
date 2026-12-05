@@ -45,6 +45,25 @@ import io.github.sahilmakkar.chronos.task.model.taskDataOf
  * @see WorkerRegistry
  * @see io.github.sahilmakkar.chronos.RegisterWorker
  */
+/**
+ * Marks internal Chronos APIs intended for sibling modules such as `chronos-testing`.
+ */
+@RequiresOptIn(level = RequiresOptIn.Level.ERROR)
+@Retention(AnnotationRetention.BINARY)
+public annotation class InternalChronosApi
+
+public enum class StopReason {
+    /**
+     * The task or engine scope was explicitly cancelled.
+     */
+    CANCELLED,
+
+    /**
+     * The task exceeded its configured [io.github.sahilmakkar.chronos.task.request.TaskRequest.timeout].
+     */
+    TIMEOUT,
+}
+
 public abstract class TaskWorker(public val inputData: TaskData = taskDataOf()) {
 
     /**
@@ -63,9 +82,17 @@ public abstract class TaskWorker(public val inputData: TaskData = taskDataOf()) 
      */
     public abstract suspend fun doWork(): TaskResult
 
+    /**
+     * Optional cleanup hook invoked when execution is interrupted due to [StopReason.CANCELLED] or [StopReason.TIMEOUT].
+     *
+     * Runs inside a non-cancellable context so temporary files, streams, or locks can be released safely.
+     */
+    public open suspend fun onStopped(reason: StopReason) {}
+
     private var progressListener: (suspend (TaskData) -> Unit)? = null
 
-    internal fun setProgressListener(listener: suspend (TaskData) -> Unit) {
+    @InternalChronosApi
+    public fun setProgressListener(listener: suspend (TaskData) -> Unit) {
         progressListener = listener
     }
 

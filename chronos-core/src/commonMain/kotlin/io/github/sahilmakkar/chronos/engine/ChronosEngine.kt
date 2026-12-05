@@ -6,6 +6,7 @@ import io.github.sahilmakkar.chronos.port.TaskEnqueuer
 import io.github.sahilmakkar.chronos.port.TaskStore
 import io.github.sahilmakkar.chronos.scheduler.WakeScheduler
 import io.github.sahilmakkar.chronos.task.TaskChain
+import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.model.TaskInfo
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
@@ -16,6 +17,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Production implementation of [Chronos] unifying scheduling, persistence, background observation, and lifecycle management.
@@ -62,9 +65,13 @@ internal class ChronosEngine(
 
     override fun enqueue(chain: TaskChain) = enqueuer.enqueue(chain = chain)
 
+    override fun enqueue(graph: TaskGraph) = enqueuer.enqueue(graph = graph)
+
     override fun cancelTaskById(id: String) = canceller.cancelTaskById(id = id)
 
     override fun cancelTaskByTag(tag: String) = canceller.cancelTaskByTag(tag = tag)
+
+    override fun cancelTaskByName(name: String) = canceller.cancelTaskByName(name = name)
 
     override fun cancelAllTasks() = canceller.cancelAllTasks()
 
@@ -72,20 +79,34 @@ internal class ChronosEngine(
 
     override fun observeTasksByTag(tag: String): Flow<List<TaskInfo>> = taskStore.observeTasksByTag(tag = tag)
 
+    override fun observeTasksByName(name: String): Flow<List<TaskInfo>> = taskStore.observeTasksByName(name = name)
+
+    override suspend fun getTask(id: String): TaskInfo? = taskStore.getTask(id = id)
+
+    override suspend fun getTasksByTag(tag: String): List<TaskInfo> = taskStore.getTasksByTag(tag = tag)
+
+    override suspend fun getTasksByName(name: String): List<TaskInfo> = taskStore.getTasksByName(name = name)
+
+    override suspend fun pruneFinishedTasks(): Int = taskStore.pruneFinishedTasks()
+
     override suspend fun runPendingTasksNow() {
-        coordinator.runPendingTasks()
-        wakeScheduler?.scheduleNextWake()
+        val executed = coordinator.runPendingTasks()
+        if (executed == 0) {
+            wakeScheduler?.scheduleNextWake()
+        }
     }
 
     /**
-     * Shuts down the engine: stops daemon loop, joins pending coroutine jobs, and closes database.
+     * Shuts down the engine: stops daemon loop, joins pending coroutine jobs (bounded), and closes database.
      */
     override fun close() {
         daemon.stop()
         val job = coroutineScope.coroutineContext[Job]
         job?.cancel()
         runBlocking {
-            job?.children?.toList()?.joinAll()
+            withTimeoutOrNull(5.seconds) {
+                job?.children?.toList()?.joinAll()
+            }
         }
         onClose()
     }

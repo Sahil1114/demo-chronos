@@ -1,39 +1,12 @@
 package io.github.sahilmakkar.chronos.worker
 
 import io.github.sahilmakkar.chronos.task.model.TaskData
-import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
-/**
- * Registry that maps fully-qualified worker class names to factory lambdas.
- *
- * In Kotlin Multiplatform environments (such as Kotlin/Native on iOS), dynamic class reflection
- * is either constrained or unavailable. Chronos avoids runtime reflection by requiring workers
- * to be registered as explicit factory lambdas within a [WorkerRegistry].
- *
- * Registration is expected to occur at application startup (for example, in `Application.onCreate`
- * on Android or during app initialization on iOS/JVM). Reads via [createWorker] and [isRegistered]
- * are lock-free and thread-safe via copy-on-write semantics.
- *
- * ### Automatic Registration with KSP:
- * By annotating worker classes with [io.github.sahilmakkar.chronos.RegisterWorker], the Chronos KSP processor
- * (`chronos-processor`) generates an extension function:
- * ```kotlin
- * ChronosWorkers.registerGeneratedWorkers()
- * ```
- *
- * ### Manual Registration:
- * Workers may also be registered manually:
- * ```kotlin
- * ChronosWorkers.register("com.example.SyncWorker") { input -> SyncWorker(input) }
- * ```
- *
- * @see TaskWorker
- * @see io.github.sahilmakkar.chronos.RegisterWorker
- * @see ChronosWorkers
- */
+@OptIn(ExperimentalAtomicApi::class)
 public class WorkerRegistry {
-    @Volatile
-    private var factories: Map<String, (TaskData) -> TaskWorker> = emptyMap()
+    private val factories = AtomicReference<Map<String, (TaskData) -> TaskWorker>>(emptyMap())
 
     /**
      * Registers a factory lambda for the given worker class name.
@@ -45,7 +18,23 @@ public class WorkerRegistry {
         className: String,
         factory: (TaskData) -> TaskWorker,
     ) {
-        factories = factories + (className to factory)
+        while (true) {
+            val current = factories.load()
+            val updated = current + (className to factory)
+            if (factories.compareAndSet(current, updated)) return
+        }
+    }
+
+    /**
+     * Registers multiple worker factories atomically in a single update.
+     */
+    public fun registerAll(entries: Map<String, (TaskData) -> TaskWorker>) {
+        if (entries.isEmpty()) return
+        while (true) {
+            val current = factories.load()
+            val updated = current + entries
+            if (factories.compareAndSet(current, updated)) return
+        }
     }
 
     /**
@@ -54,7 +43,7 @@ public class WorkerRegistry {
      * @param className Fully-qualified name of the worker class to check.
      * @return `true` if registered, `false` otherwise.
      */
-    public fun isRegistered(className: String): Boolean = factories.containsKey(key = className)
+    public fun isRegistered(className: String): Boolean = factories.load().containsKey(key = className)
 
     /**
      * Creates a worker instance for the registered class name with the provided input data.
@@ -69,7 +58,7 @@ public class WorkerRegistry {
         inputData: TaskData,
     ): TaskWorker {
         val factory =
-            factories[className] ?: throw IllegalArgumentException(
+            factories.load()[className] ?: throw IllegalArgumentException(
                 "Worker class $className is not registered. Ensure it is registered (e.g. via ChronosWorkers.register " +
                     "or @RegisterWorker) before tasks execute.",
             )

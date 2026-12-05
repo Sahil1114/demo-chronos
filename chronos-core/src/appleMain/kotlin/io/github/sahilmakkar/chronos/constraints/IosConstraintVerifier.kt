@@ -1,5 +1,6 @@
 package io.github.sahilmakkar.chronos.constraints
 
+import io.github.sahilmakkar.chronos.port.ConstraintVerifier
 import io.github.sahilmakkar.chronos.port.NetworkChecker
 import io.github.sahilmakkar.chronos.storage.TaskEntity
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -15,34 +16,44 @@ import kotlin.time.Clock
 
 /**
  * Apple/iOS implementation of [ConstraintVerifier] evaluating device state and network connectivity.
- *
- * Utilizes Apple frameworks:
- * - [UIDevice] for battery level, battery state, and power source monitoring.
- * - [NSFileManager] filesystem attributes for checking available sandbox disk space (> 100MB).
- * - [NetworkChecker] (via Network framework `nw_path_monitor_t`) for network connectivity and cost.
- *
- * @param networkChecker Network connectivity verifier.
- * @param clock Time provider for evaluating time windows. Defaults to [Clock.System].
  */
 internal class IosConstraintVerifier(
-    networkChecker: NetworkChecker,
+    private val networkChecker: NetworkChecker,
     clock: Clock = Clock.System,
 ) : BaseConstraintVerifier(networkChecker = networkChecker, clock = clock) {
-    /**
-     * Checks if all constraints defined on [entity] are met on iOS.
-     *
-     * @param entity The task record containing constraints to verify.
-     * @return `true` if all constraints pass; `false` otherwise.
-     */
-    override suspend fun isSatisfied(entity: TaskEntity): Boolean {
-        if (!verifyNetwork(entity = entity)) return false
+
+    override suspend fun isSatisfied(entity: TaskEntity): Boolean =
+        evaluate(entity = entity, cache = null, state = null)
+
+    override fun newPassVerifier(): ConstraintVerifier {
+        val passCache = PassCache(networkChecker = networkChecker)
+        val state = IosPassState()
+        return ConstraintVerifier { entity ->
+            evaluate(entity = entity, cache = passCache, state = state)
+        }
+    }
+
+    private class IosPassState {
+        var battery: BatterySnapshot? = null
+        var storageNotLow: Boolean? = null
+    }
+
+    private suspend fun evaluate(
+        entity: TaskEntity,
+        cache: PassCache?,
+        state: IosPassState?,
+    ): Boolean {
+        if (!verifyTimeWindow(entity = entity)) return false
+        if (!verifyNetwork(entity = entity, cache = cache)) return false
         if (entity.requiresCharging || entity.requiresBatteryNotLow) {
-            val battery = readBattery()
+            val battery = state?.battery ?: readBattery().also { state?.battery = it }
             if (entity.requiresCharging && !battery.isCharging) return false
             if (entity.requiresBatteryNotLow && !battery.isNotLow) return false
         }
-        if (entity.requiresStorageNotLow && !isStorageNotLow()) return false
-        if (!verifyTimeWindow(entity = entity)) return false
+        if (entity.requiresStorageNotLow) {
+            val storageOk = state?.storageNotLow ?: isStorageNotLow().also { state?.storageNotLow = it }
+            if (!storageOk) return false
+        }
         return true
     }
 

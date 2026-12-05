@@ -2,29 +2,45 @@ public abstract interface class io/github/sahilmakkar/chronos/Chronos : java/lan
 	public static final field Companion Lio/github/sahilmakkar/chronos/Chronos$Companion;
 	public abstract fun cancelAllTasks ()V
 	public abstract fun cancelTaskById (Ljava/lang/String;)V
+	public abstract fun cancelTaskByName (Ljava/lang/String;)V
 	public abstract fun cancelTaskByTag (Ljava/lang/String;)V
 	public abstract fun enqueue (Lio/github/sahilmakkar/chronos/task/TaskChain;)V
+	public fun enqueue (Lio/github/sahilmakkar/chronos/task/TaskContinuation;)V
+	public abstract fun enqueue (Lio/github/sahilmakkar/chronos/task/TaskGraph;)V
 	public abstract fun enqueuePeriodicTask (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;Lio/github/sahilmakkar/chronos/task/request/PeriodicTaskRequest;)V
 	public abstract fun enqueueTask (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;Lio/github/sahilmakkar/chronos/task/request/OneTimeTaskRequest;)V
 	public abstract fun getRegistry ()Lio/github/sahilmakkar/chronos/worker/WorkerRegistry;
+	public abstract fun getTask (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getTasksByName (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getTasksByTag (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun observeTask (Ljava/lang/String;)Lkotlinx/coroutines/flow/Flow;
+	public abstract fun observeTasksByName (Ljava/lang/String;)Lkotlinx/coroutines/flow/Flow;
 	public abstract fun observeTasksByTag (Ljava/lang/String;)Lkotlinx/coroutines/flow/Flow;
+	public abstract fun pruneFinishedTasks (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun runPendingTasksNow (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class io/github/sahilmakkar/chronos/Chronos$Companion {
 }
 
+public final class io/github/sahilmakkar/chronos/Chronos$DefaultImpls {
+	public static fun enqueue (Lio/github/sahilmakkar/chronos/Chronos;Lio/github/sahilmakkar/chronos/task/TaskContinuation;)V
+}
+
+public final class io/github/sahilmakkar/chronos/ChronosJobService : android/app/job/JobService {
+	public fun <init> ()V
+	public fun onDestroy ()V
+	public fun onStartJob (Landroid/app/job/JobParameters;)Z
+	public fun onStopJob (Landroid/app/job/JobParameters;)Z
+}
+
 public final class io/github/sahilmakkar/chronos/ChronosKt {
+	public static final fun awaitTask (Lio/github/sahilmakkar/chronos/Chronos;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun beginWith (Lio/github/sahilmakkar/chronos/Chronos;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;)Lio/github/sahilmakkar/chronos/task/TaskChain;
+	public static final fun beginWith (Lio/github/sahilmakkar/chronos/Chronos;Ljava/util/List;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
 	public static final fun getInstance (Lio/github/sahilmakkar/chronos/Chronos$Companion;)Lio/github/sahilmakkar/chronos/Chronos;
 	public static final fun setForTesting (Lio/github/sahilmakkar/chronos/Chronos$Companion;Lio/github/sahilmakkar/chronos/Chronos;)V
 	public static final fun shutdown (Lio/github/sahilmakkar/chronos/Chronos$Companion;)V
-}
-
-public final class io/github/sahilmakkar/chronos/ChronosWakeWorker : androidx/work/CoroutineWorker {
-	public fun <init> (Landroid/content/Context;Landroidx/work/WorkerParameters;)V
-	public fun doWork (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class io/github/sahilmakkar/chronos/Chronos_androidKt {
@@ -40,17 +56,85 @@ public abstract interface annotation class io/github/sahilmakkar/chronos/Registe
 	public abstract fun factory ()Ljava/lang/Class;
 }
 
+public final class io/github/sahilmakkar/chronos/task/CyclicDependencyException : java/lang/IllegalArgumentException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class io/github/sahilmakkar/chronos/task/DagValidator {
+	public static final field INSTANCE Lio/github/sahilmakkar/chronos/task/DagValidator;
+	public final fun validate (Ljava/util/List;Ljava/util/List;)V
+}
+
 public final class io/github/sahilmakkar/chronos/task/TaskChain {
 	public static final field Companion Lio/github/sahilmakkar/chronos/task/TaskChain$Companion;
 	public fun <init> (Ljava/util/List;Ljava/util/List;)V
 	public final fun getFailurePolicies ()Ljava/util/List;
 	public final fun getRequests ()Ljava/util/List;
 	public final fun then (Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskChain;
+	public final fun then (Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
 	public static synthetic fun then$default (Lio/github/sahilmakkar/chronos/task/TaskChain;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskChain;
+	public static synthetic fun then$default (Lio/github/sahilmakkar/chronos/task/TaskChain;Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
+	public final fun toContinuation ()Lio/github/sahilmakkar/chronos/task/TaskContinuation;
+	public final fun toTaskGraph ()Lio/github/sahilmakkar/chronos/task/TaskGraph;
 }
 
 public final class io/github/sahilmakkar/chronos/task/TaskChain$Companion {
 	public final fun start (Lio/github/sahilmakkar/chronos/task/request/TaskRequest;)Lio/github/sahilmakkar/chronos/task/TaskChain;
+}
+
+public final class io/github/sahilmakkar/chronos/task/TaskContinuation {
+	public static final field Companion Lio/github/sahilmakkar/chronos/task/TaskContinuation$Companion;
+	public final fun getLeafTasks ()Ljava/util/List;
+	public final fun then (Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
+	public final fun then (Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
+	public static synthetic fun then$default (Lio/github/sahilmakkar/chronos/task/TaskContinuation;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
+	public static synthetic fun then$default (Lio/github/sahilmakkar/chronos/task/TaskContinuation;Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
+	public final fun toTaskGraph ()Lio/github/sahilmakkar/chronos/task/TaskGraph;
+}
+
+public final class io/github/sahilmakkar/chronos/task/TaskContinuation$Companion {
+	public final fun combine (Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
+	public static synthetic fun combine$default (Lio/github/sahilmakkar/chronos/task/TaskContinuation$Companion;Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
+	public final fun start (Lio/github/sahilmakkar/chronos/task/request/TaskRequest;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
+	public final fun start (Ljava/util/List;)Lio/github/sahilmakkar/chronos/task/TaskContinuation;
+}
+
+public final class io/github/sahilmakkar/chronos/task/TaskDependencyEdge {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/TaskDependencyEdge;
+	public static synthetic fun copy$default (Lio/github/sahilmakkar/chronos/task/TaskDependencyEdge;Ljava/lang/String;Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/TaskDependencyEdge;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildTaskId ()Ljava/lang/String;
+	public final fun getFailurePolicy ()Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;
+	public final fun getParentTaskId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/sahilmakkar/chronos/task/TaskGraph {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getEdges ()Ljava/util/List;
+	public final fun getTasks ()Ljava/util/List;
+	public final fun isEmpty ()Z
+	public final fun topologicalOrder ()Ljava/util/List;
+}
+
+public final class io/github/sahilmakkar/chronos/task/TaskGraphBuilder {
+	public fun <init> ()V
+	public final fun add (Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)Lio/github/sahilmakkar/chronos/task/request/TaskRequest;
+	public static synthetic fun add$default (Lio/github/sahilmakkar/chronos/task/TaskGraphBuilder;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Ljava/util/List;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/request/TaskRequest;
+	public final fun addEdge (Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;)V
+	public static synthetic fun addEdge$default (Lio/github/sahilmakkar/chronos/task/TaskGraphBuilder;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;Lio/github/sahilmakkar/chronos/task/policy/DependentTaskPolicy;ILjava/lang/Object;)V
+	public final fun build ()Lio/github/sahilmakkar/chronos/task/TaskGraph;
+}
+
+public final class io/github/sahilmakkar/chronos/task/TaskGraphKt {
+	public static final fun buildTaskGraph (Lkotlin/jvm/functions/Function1;)Lio/github/sahilmakkar/chronos/task/TaskGraph;
 }
 
 public abstract class io/github/sahilmakkar/chronos/task/TaskResult {
@@ -97,6 +181,7 @@ public final class io/github/sahilmakkar/chronos/task/TaskState : java/lang/Enum
 	public static final field RUNNING Lio/github/sahilmakkar/chronos/task/TaskState;
 	public static final field SUCCEEDED Lio/github/sahilmakkar/chronos/task/TaskState;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun isFinished ()Z
 	public static fun valueOf (Ljava/lang/String;)Lio/github/sahilmakkar/chronos/task/TaskState;
 	public static fun values ()[Lio/github/sahilmakkar/chronos/task/TaskState;
 }
@@ -179,15 +264,22 @@ public final class io/github/sahilmakkar/chronos/task/model/TaskData {
 	public static synthetic fun copy$default (Lio/github/sahilmakkar/chronos/task/model/TaskData;Ljava/util/Map;ILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/model/TaskData;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBoolean (Ljava/lang/String;Z)Z
+	public final fun getBooleanList (Ljava/lang/String;)Ljava/util/List;
 	public final fun getDouble (Ljava/lang/String;D)D
+	public final fun getDoubleList (Ljava/lang/String;)Ljava/util/List;
 	public final fun getInt (Ljava/lang/String;I)I
+	public final fun getIntList (Ljava/lang/String;)Ljava/util/List;
+	public final fun getList (Ljava/lang/String;)Ljava/util/List;
 	public final fun getLong (Ljava/lang/String;J)J
+	public final fun getLongList (Ljava/lang/String;)Ljava/util/List;
 	public final fun getSize ()I
 	public final fun getString (Ljava/lang/String;)Ljava/lang/String;
+	public final fun getStringList (Ljava/lang/String;)Ljava/util/List;
 	public final fun getValues ()Ljava/util/Map;
 	public fun hashCode ()I
 	public final fun isEmpty ()Z
 	public final fun isNotEmpty ()Z
+	public final fun mergeWith (Lio/github/sahilmakkar/chronos/task/model/TaskData;)Lio/github/sahilmakkar/chronos/task/model/TaskData;
 	public final fun toMap ()Ljava/util/Map;
 	public fun toString ()Ljava/lang/String;
 }
@@ -201,26 +293,39 @@ public final class io/github/sahilmakkar/chronos/task/model/TaskDataKt {
 
 public final class io/github/sahilmakkar/chronos/task/model/TaskInfo {
 	public fun <init> (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/TaskState;Lio/github/sahilmakkar/chronos/task/model/TaskData;Lio/github/sahilmakkar/chronos/task/model/TaskData;I)V
+	public fun <init> (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/TaskState;Lio/github/sahilmakkar/chronos/task/model/TaskData;Lio/github/sahilmakkar/chronos/task/model/TaskData;ILjava/util/Set;Ljava/lang/String;Ljava/lang/String;J)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/TaskState;Lio/github/sahilmakkar/chronos/task/model/TaskData;Lio/github/sahilmakkar/chronos/task/model/TaskData;ILjava/util/Set;Ljava/lang/String;Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Lio/github/sahilmakkar/chronos/task/TaskState;
 	public final fun component3 ()Lio/github/sahilmakkar/chronos/task/model/TaskData;
 	public final fun component4 ()Lio/github/sahilmakkar/chronos/task/model/TaskData;
 	public final fun component5 ()I
-	public final fun copy (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/TaskState;Lio/github/sahilmakkar/chronos/task/model/TaskData;Lio/github/sahilmakkar/chronos/task/model/TaskData;I)Lio/github/sahilmakkar/chronos/task/model/TaskInfo;
-	public static synthetic fun copy$default (Lio/github/sahilmakkar/chronos/task/model/TaskInfo;Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/TaskState;Lio/github/sahilmakkar/chronos/task/model/TaskData;Lio/github/sahilmakkar/chronos/task/model/TaskData;IILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/model/TaskInfo;
+	public final fun component6 ()Ljava/util/Set;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()J
+	public final fun copy (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/TaskState;Lio/github/sahilmakkar/chronos/task/model/TaskData;Lio/github/sahilmakkar/chronos/task/model/TaskData;ILjava/util/Set;Ljava/lang/String;Ljava/lang/String;J)Lio/github/sahilmakkar/chronos/task/model/TaskInfo;
+	public static synthetic fun copy$default (Lio/github/sahilmakkar/chronos/task/model/TaskInfo;Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/TaskState;Lio/github/sahilmakkar/chronos/task/model/TaskData;Lio/github/sahilmakkar/chronos/task/model/TaskData;ILjava/util/Set;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lio/github/sahilmakkar/chronos/task/model/TaskInfo;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getErrorMessage ()Ljava/lang/String;
 	public final fun getId ()Ljava/lang/String;
 	public final fun getOutputData ()Lio/github/sahilmakkar/chronos/task/model/TaskData;
 	public final fun getProgress ()Lio/github/sahilmakkar/chronos/task/model/TaskData;
 	public final fun getRunAttemptCount ()I
+	public final fun getScheduledAt ()J
 	public final fun getState ()Lio/github/sahilmakkar/chronos/task/TaskState;
+	public final fun getTags ()Ljava/util/Set;
+	public final fun getUniqueName ()Ljava/lang/String;
+	public final fun getWorkerClassName ()Ljava/lang/String;
 	public fun hashCode ()I
+	public final fun isFinished ()Z
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class io/github/sahilmakkar/chronos/task/policy/BackoffPolicy : java/lang/Enum {
 	public static final field EXPONENTIAL Lio/github/sahilmakkar/chronos/task/policy/BackoffPolicy;
 	public static final field LINEAR Lio/github/sahilmakkar/chronos/task/policy/BackoffPolicy;
+	public final fun calculateDelay (JI)J
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/github/sahilmakkar/chronos/task/policy/BackoffPolicy;
 	public static fun values ()[Lio/github/sahilmakkar/chronos/task/policy/BackoffPolicy;
@@ -243,12 +348,42 @@ public final class io/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy 
 	public static fun values ()[Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;
 }
 
+public abstract class io/github/sahilmakkar/chronos/task/policy/InputMerger {
+	public static final field Companion Lio/github/sahilmakkar/chronos/task/policy/InputMerger$Companion;
+	public abstract fun getId ()Ljava/lang/String;
+	public abstract fun merge (Ljava/util/List;)Lio/github/sahilmakkar/chronos/task/model/TaskData;
+}
+
+public final class io/github/sahilmakkar/chronos/task/policy/InputMerger$ArrayCreating : io/github/sahilmakkar/chronos/task/policy/InputMerger {
+	public static final field INSTANCE Lio/github/sahilmakkar/chronos/task/policy/InputMerger$ArrayCreating;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun merge (Ljava/util/List;)Lio/github/sahilmakkar/chronos/task/model/TaskData;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/sahilmakkar/chronos/task/policy/InputMerger$Companion {
+	public final fun fromId (Ljava/lang/String;)Lio/github/sahilmakkar/chronos/task/policy/InputMerger;
+}
+
+public final class io/github/sahilmakkar/chronos/task/policy/InputMerger$Overwriting : io/github/sahilmakkar/chronos/task/policy/InputMerger {
+	public static final field INSTANCE Lio/github/sahilmakkar/chronos/task/policy/InputMerger$Overwriting;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun merge (Ljava/util/List;)Lio/github/sahilmakkar/chronos/task/model/TaskData;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/github/sahilmakkar/chronos/task/request/OneTimeTaskRequest : io/github/sahilmakkar/chronos/task/request/TaskRequest {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/model/TaskData;Lio/github/sahilmakkar/chronos/task/constraints/EnvironmentConstraints;JLkotlin/time/Duration;Lio/github/sahilmakkar/chronos/task/policy/BackoffPolicy;JILjava/util/Set;Lio/github/sahilmakkar/chronos/task/policy/InputMerger;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun getBackoffDelay-UwyO8pc ()J
 	public fun getBackoffPolicy ()Lio/github/sahilmakkar/chronos/task/policy/BackoffPolicy;
 	public fun getConstraints ()Lio/github/sahilmakkar/chronos/task/constraints/EnvironmentConstraints;
 	public fun getId ()Ljava/lang/String;
 	public fun getInitialDelay-UwyO8pc ()J
+	public fun getInputMerger ()Lio/github/sahilmakkar/chronos/task/policy/InputMerger;
 	public fun getMaxRetries ()I
 	public fun getRepeatInterval-FghU774 ()Lkotlin/time/Duration;
 	public fun getTags ()Ljava/util/Set;
@@ -265,11 +400,13 @@ public final class io/github/sahilmakkar/chronos/task/request/OneTimeTaskRequest
 }
 
 public final class io/github/sahilmakkar/chronos/task/request/PeriodicTaskRequest : io/github/sahilmakkar/chronos/task/request/TaskRequest {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/model/TaskData;Lio/github/sahilmakkar/chronos/task/constraints/EnvironmentConstraints;JLkotlin/time/Duration;Lio/github/sahilmakkar/chronos/task/policy/BackoffPolicy;JILjava/util/Set;JLio/github/sahilmakkar/chronos/task/policy/InputMerger;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun getBackoffDelay-UwyO8pc ()J
 	public fun getBackoffPolicy ()Lio/github/sahilmakkar/chronos/task/policy/BackoffPolicy;
 	public fun getConstraints ()Lio/github/sahilmakkar/chronos/task/constraints/EnvironmentConstraints;
 	public fun getId ()Ljava/lang/String;
 	public fun getInitialDelay-UwyO8pc ()J
+	public fun getInputMerger ()Lio/github/sahilmakkar/chronos/task/policy/InputMerger;
 	public fun getMaxRetries ()I
 	public synthetic fun getRepeatInterval-FghU774 ()Lkotlin/time/Duration;
 	public fun getRepeatInterval-UwyO8pc ()J
@@ -286,12 +423,29 @@ public final class io/github/sahilmakkar/chronos/task/request/PeriodicTaskReques
 	public synthetic fun self ()Lio/github/sahilmakkar/chronos/task/request/TaskRequestBuilder;
 }
 
+public final class io/github/sahilmakkar/chronos/task/request/TaskDataBuilder {
+	public fun <init> ()V
+	public final fun build ()Lio/github/sahilmakkar/chronos/task/model/TaskData;
+	public final fun put (Ljava/lang/String;D)V
+	public final fun put (Ljava/lang/String;F)V
+	public final fun put (Ljava/lang/String;I)V
+	public final fun put (Ljava/lang/String;J)V
+	public final fun put (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun put (Ljava/lang/String;Z)V
+	public final fun putBooleanList (Ljava/lang/String;Ljava/util/List;)V
+	public final fun putDoubleList (Ljava/lang/String;Ljava/util/List;)V
+	public final fun putIntList (Ljava/lang/String;Ljava/util/List;)V
+	public final fun putLongList (Ljava/lang/String;Ljava/util/List;)V
+	public final fun putStringList (Ljava/lang/String;Ljava/util/List;)V
+}
+
 public abstract class io/github/sahilmakkar/chronos/task/request/TaskRequest {
 	public abstract fun getBackoffDelay-UwyO8pc ()J
 	public abstract fun getBackoffPolicy ()Lio/github/sahilmakkar/chronos/task/policy/BackoffPolicy;
 	public abstract fun getConstraints ()Lio/github/sahilmakkar/chronos/task/constraints/EnvironmentConstraints;
 	public abstract fun getId ()Ljava/lang/String;
 	public abstract fun getInitialDelay-UwyO8pc ()J
+	public abstract fun getInputMerger ()Lio/github/sahilmakkar/chronos/task/policy/InputMerger;
 	public abstract fun getMaxRetries ()I
 	public abstract fun getRepeatInterval-FghU774 ()Lkotlin/time/Duration;
 	public abstract fun getTags ()Ljava/util/Set;
@@ -312,6 +466,7 @@ public abstract class io/github/sahilmakkar/chronos/task/request/TaskRequestBuil
 	protected final fun getId ()Ljava/lang/String;
 	protected final fun getInitialDelay-UwyO8pc ()J
 	protected final fun getInputData ()Lio/github/sahilmakkar/chronos/task/model/TaskData;
+	protected final fun getInputMerger ()Lio/github/sahilmakkar/chronos/task/policy/InputMerger;
 	protected final fun getMaxRetries ()I
 	protected final fun getResolvedWorkerClassName ()Ljava/lang/String;
 	protected final fun getTags ()Ljava/util/Set;
@@ -327,10 +482,19 @@ public abstract class io/github/sahilmakkar/chronos/task/request/TaskRequestBuil
 	protected final fun setInitialDelay-LRDsOJo (J)V
 	public final fun setInputData (Lio/github/sahilmakkar/chronos/task/model/TaskData;)Lio/github/sahilmakkar/chronos/task/request/TaskRequestBuilder;
 	protected final fun setInputData (Lio/github/sahilmakkar/chronos/task/model/TaskData;)V
+	public final fun setInputMerger (Lio/github/sahilmakkar/chronos/task/policy/InputMerger;)Lio/github/sahilmakkar/chronos/task/request/TaskRequestBuilder;
+	protected final fun setInputMerger (Lio/github/sahilmakkar/chronos/task/policy/InputMerger;)V
 	protected final fun setMaxRetries (I)V
 	protected final fun setTimeout-BwNAW2A (Lkotlin/time/Duration;)V
 	public final fun setTimeout-LRDsOJo (J)Lio/github/sahilmakkar/chronos/task/request/TaskRequestBuilder;
 	protected fun validateSpecific ()V
+}
+
+public final class io/github/sahilmakkar/chronos/task/request/TaskRequestDslKt {
+	public static final fun buildTaskData (Lkotlin/jvm/functions/Function1;)Lio/github/sahilmakkar/chronos/task/model/TaskData;
+	public static final fun environmentConstraints (Lkotlin/jvm/functions/Function1;)Lio/github/sahilmakkar/chronos/task/constraints/EnvironmentConstraints;
+	public static final fun withConstraints (Lio/github/sahilmakkar/chronos/task/request/TaskRequestBuilder;Lkotlin/jvm/functions/Function1;)Lio/github/sahilmakkar/chronos/task/request/TaskRequestBuilder;
+	public static final fun withInputData (Lio/github/sahilmakkar/chronos/task/request/TaskRequestBuilder;Lkotlin/jvm/functions/Function1;)Lio/github/sahilmakkar/chronos/task/request/TaskRequestBuilder;
 }
 
 public final class io/github/sahilmakkar/chronos/worker/ChronosWorkers {
@@ -339,13 +503,26 @@ public final class io/github/sahilmakkar/chronos/worker/ChronosWorkers {
 	public final fun register (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
 }
 
+public abstract interface annotation class io/github/sahilmakkar/chronos/worker/InternalChronosApi : java/lang/annotation/Annotation {
+}
+
+public final class io/github/sahilmakkar/chronos/worker/StopReason : java/lang/Enum {
+	public static final field CANCELLED Lio/github/sahilmakkar/chronos/worker/StopReason;
+	public static final field TIMEOUT Lio/github/sahilmakkar/chronos/worker/StopReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/sahilmakkar/chronos/worker/StopReason;
+	public static fun values ()[Lio/github/sahilmakkar/chronos/worker/StopReason;
+}
+
 public abstract class io/github/sahilmakkar/chronos/worker/TaskWorker {
 	public fun <init> ()V
 	public fun <init> (Lio/github/sahilmakkar/chronos/task/model/TaskData;)V
 	public synthetic fun <init> (Lio/github/sahilmakkar/chronos/task/model/TaskData;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public abstract fun doWork (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getInputData ()Lio/github/sahilmakkar/chronos/task/model/TaskData;
+	public fun onStopped (Lio/github/sahilmakkar/chronos/worker/StopReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setProgress (Lio/github/sahilmakkar/chronos/task/model/TaskData;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun setProgressListener (Lkotlin/jvm/functions/Function2;)V
 }
 
 public final class io/github/sahilmakkar/chronos/worker/WorkerRegistry {
@@ -353,5 +530,6 @@ public final class io/github/sahilmakkar/chronos/worker/WorkerRegistry {
 	public final fun createWorker (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/model/TaskData;)Lio/github/sahilmakkar/chronos/worker/TaskWorker;
 	public final fun isRegistered (Ljava/lang/String;)Z
 	public final fun register (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public final fun registerAll (Ljava/util/Map;)V
 }
 

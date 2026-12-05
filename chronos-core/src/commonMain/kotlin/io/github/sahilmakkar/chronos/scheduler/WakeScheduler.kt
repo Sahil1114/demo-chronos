@@ -3,7 +3,7 @@ package io.github.sahilmakkar.chronos.scheduler
 /**
  * Common port interface for scheduling platform OS background wake triggers.
  *
- * Used by Android (via WorkManager) and iOS (via BGTaskScheduler) to wake the application
+ * Used by Android (via `JobScheduler`) and iOS (via `BGTaskScheduler`) to wake the application
  * process when scheduled background tasks become due.
  *
  * Chronos decouples execution from OS schedulers: the OS scheduler is only responsible for

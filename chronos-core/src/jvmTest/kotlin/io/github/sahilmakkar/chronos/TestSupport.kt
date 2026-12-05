@@ -12,11 +12,15 @@ import io.github.sahilmakkar.chronos.scheduler.WakeScheduler
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
 import io.github.sahilmakkar.chronos.storage.TaskEntity
 import io.github.sahilmakkar.chronos.task.TaskChain
+import io.github.sahilmakkar.chronos.task.TaskContinuation
+import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.TaskResult
 import io.github.sahilmakkar.chronos.task.constraints.EnvironmentConstraints
 import io.github.sahilmakkar.chronos.task.model.TaskData
+import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.policy.DependentTaskPolicy
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
+import io.github.sahilmakkar.chronos.task.policy.InputMerger
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
 import io.github.sahilmakkar.chronos.task.request.TaskRequest
 import io.github.sahilmakkar.chronos.testing.FakeClock
@@ -34,6 +38,7 @@ import kotlin.time.Duration
 
 internal class FakeTaskExecutor : TaskExecutor {
     val executed: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+    val recordedInputs: MutableMap<String, TaskData> = java.util.Collections.synchronizedMap(mutableMapOf())
     private val activeCount =
         java.util.concurrent.atomic
             .AtomicInteger(0)
@@ -41,6 +46,7 @@ internal class FakeTaskExecutor : TaskExecutor {
         java.util.concurrent.atomic
             .AtomicInteger(0)
     var script: suspend (TaskEntity) -> TaskResult = { TaskResult.Success() }
+    var scriptWithInput: (suspend (TaskEntity, TaskData) -> TaskResult)? = null
 
     override suspend fun execute(
         entity: TaskEntity,
@@ -50,7 +56,8 @@ internal class FakeTaskExecutor : TaskExecutor {
         peakConcurrency.updateAndGet { maxOf(it, current) }
         try {
             executed += entity.id
-            return script(entity)
+            recordedInputs[entity.id] = inputData
+            return scriptWithInput?.invoke(entity, inputData) ?: script(entity)
         } finally {
             activeCount.decrementAndGet()
         }
@@ -62,7 +69,7 @@ internal class FakeConstraintVerifier(
 ) : ConstraintVerifier {
     var checkCount = 0
 
-    override fun isSatisfied(entity: TaskEntity): Boolean {
+    override suspend fun isSatisfied(entity: TaskEntity): Boolean {
         checkCount++
         return satisfied
     }
@@ -119,6 +126,7 @@ internal fun createTestDatabase(
         .databaseBuilder<ChronosDatabase>(
             name = tempFile.absolutePath,
         ).setDriver(BundledSQLiteDriver())
+        .addMigrations(ChronosDatabase.MIGRATION_1_2, ChronosDatabase.MIGRATION_2_3)
         .setQueryCoroutineContext(queryCoroutineContext)
         .build()
 }
@@ -164,12 +172,16 @@ internal class TestHarness(
         initialDelay: Duration = Duration.ZERO,
         tags: Set<String> = emptySet(),
         constraints: EnvironmentConstraints = EnvironmentConstraints(),
+        inputData: TaskData = taskDataOf(),
+        inputMerger: InputMerger = InputMerger.Overwriting,
     ): OneTimeTaskRequest {
         val b =
             OneTimeTaskRequest
                 .Builder(workerClass)
                 .setInitialDelay(initialDelay)
                 .setConstraints(constraints)
+                .setInputData(inputData)
+                .setInputMerger(inputMerger)
         tags.forEach { b.addTag(it) }
         return b.build()
     }
@@ -228,6 +240,18 @@ internal class TestHarness(
             ?.children
             ?.toList()
             ?.forEach { it.join() }
+    }
+
+    suspend fun enqueue(graph: TaskGraph) {
+        enqueuer.enqueue(graph)
+        scope.coroutineContext[Job]
+            ?.children
+            ?.toList()
+            ?.forEach { it.join() }
+    }
+
+    suspend fun enqueue(continuation: TaskContinuation) {
+        enqueue(continuation.toTaskGraph())
     }
 
     suspend fun cancelTaskById(id: String) {

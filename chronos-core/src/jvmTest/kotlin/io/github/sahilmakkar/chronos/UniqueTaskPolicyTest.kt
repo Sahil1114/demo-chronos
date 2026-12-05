@@ -50,7 +50,7 @@ class UniqueTaskPolicyTest {
         }
 
     @Test
-    fun `keep policy ignores new task after existing finished`() =
+    fun `keep policy allows new task after existing finished`() =
         runTest {
             val req1 = h.request()
             val req2 = h.request()
@@ -69,7 +69,14 @@ class UniqueTaskPolicyTest {
             h.enqueueTask("unique_work", ExistingTaskPolicy.KEEP, req2)
             h.runPendingTasks()
 
-            assertEquals(null, h.db.taskDao().getTask(req2.id))
+            assertEquals(
+                TaskState.SUCCEEDED,
+                h.db
+                    .taskDao()
+                    .getTask(req2.id)
+                    ?.state,
+            )
+            assertEquals(null, h.db.taskDao().getTask(req1.id)?.uniqueTaskName)
         }
 
     @Test

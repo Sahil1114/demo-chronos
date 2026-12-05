@@ -5,7 +5,7 @@ import io.github.sahilmakkar.chronos.engine.ChronosEngine
 import io.github.sahilmakkar.chronos.engine.Daemon
 import io.github.sahilmakkar.chronos.engine.TaskCoordinator
 import io.github.sahilmakkar.chronos.executor.InProcessTaskExecutor
-import io.github.sahilmakkar.chronos.scheduler.AndroidWakeScheduler
+import io.github.sahilmakkar.chronos.scheduler.AndroidJobWakeScheduler
 import io.github.sahilmakkar.chronos.scheduler.ChronosTaskCanceller
 import io.github.sahilmakkar.chronos.scheduler.ChronosTaskEnqueuer
 import io.github.sahilmakkar.chronos.storage.RoomTaskStore
@@ -19,9 +19,10 @@ import kotlinx.coroutines.SupervisorJob
 /**
  * Android platform entry point implementing [Chronos.Companion.initialize].
  *
- * Initializes the Room SQLite database on disk (`chronos_work.db`), configures [AndroidWakeScheduler]
- * backed by Android WorkManager for Option B wake worker triggers, initializes [AndroidConstraintVerifier],
- * and sets the singleton instance accessible via [Chronos.Companion.instance].
+ * Initializes the Room SQLite database on disk (`chronos_work.db`), configures [AndroidJobWakeScheduler]
+ * backed by Android [android.app.job.JobScheduler] for Option B wake triggers via [ChronosJobService],
+ * initializes [AndroidConstraintVerifier], and sets the singleton instance accessible via
+ * [Chronos.Companion.instance].
  *
  * @param support Platform support containing the Android [android.content.Context].
  * @return The initialized [Chronos] engine instance.
@@ -41,7 +42,7 @@ public actual fun Chronos.Companion.initialize(
 /**
  * Assembles and wires together the Android runtime dependencies for [ChronosEngine].
  *
- * Wires the database, coroutine scopes, [AndroidWakeScheduler], [TaskCoordinator],
+ * Wires the database, coroutine scopes, [AndroidJobWakeScheduler], [TaskCoordinator],
  * [Daemon], [ChronosTaskEnqueuer], [ChronosTaskCanceller], and [RoomTaskStore].
  *
  * @param support Platform support containing the application context.
@@ -55,7 +56,7 @@ internal fun buildAndroidChronos(
     val appContext = support.context.applicationContext
     val coroutineScope = CoroutineScope(context = SupervisorJob() + Dispatchers.Default)
     val db = createRoomDatabase(support = support)
-    val wakeScheduler = AndroidWakeScheduler(context = appContext, db = db)
+    val wakeScheduler = AndroidJobWakeScheduler(context = appContext, db = db)
 
     val taskExecutor = InProcessTaskExecutor(db = db, registry = registry)
 
@@ -67,7 +68,7 @@ internal fun buildAndroidChronos(
             wakeScheduler = wakeScheduler,
         )
 
-    val daemon = Daemon(coroutineScope = coroutineScope, coordinator = coordinator, db = db)
+    val daemon = Daemon(coroutineScope = coroutineScope, coordinator = coordinator, db = db, context = appContext)
 
     val enqueuer =
         ChronosTaskEnqueuer(

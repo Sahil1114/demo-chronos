@@ -11,6 +11,7 @@ import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
 import io.github.sahilmakkar.chronos.testing.FakeClock
 import io.github.sahilmakkar.chronos.worker.TaskWorker
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -48,7 +49,7 @@ class IosAppleTest {
     }
 
     @Test
-    fun testIosConstraintVerifierNetworkConstraints() {
+    fun testIosConstraintVerifierNetworkConstraints() = runTest {
         val clock = FakeClock(1000L)
         val networkChecker = TestAppleNetworkChecker(connected = false)
         val verifier = IosConstraintVerifier(networkChecker, clock)
@@ -64,7 +65,7 @@ class IosAppleTest {
     }
 
     @Test
-    fun testIosConstraintVerifierUnmeteredNetwork() {
+    fun testIosConstraintVerifierUnmeteredNetwork() = runTest {
         val clock = FakeClock(1000L)
         val networkChecker = TestAppleNetworkChecker(connected = true, unmetered = false)
         val verifier = IosConstraintVerifier(networkChecker, clock)

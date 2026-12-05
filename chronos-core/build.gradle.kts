@@ -24,8 +24,8 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(libs.kotlinx.coroutines.core)
-            api(libs.kotlinx.datetime)
-            api(libs.kotlinx.serialization.json)
+            implementation(libs.kotlinx.datetime)
+            implementation(libs.kotlinx.serialization.json)
             implementation(libs.room.runtime)
             implementation(libs.sqlite.bundled)
             // removed: api(project(":chronos-processor")), the processor is JVM-only
@@ -37,11 +37,9 @@ kotlin {
             implementation(project(":chronos-testing"))
         }
         androidMain.dependencies {
-            implementation(libs.workmanager.ktx)
             implementation(libs.kotlinx.coroutines.android)
         }
         androidInstrumentedTest.dependencies {
-            implementation(libs.workmanager.testing)
             implementation(libs.androidx.test.core)
             implementation(libs.androidx.test.runner)
             implementation(libs.androidx.test.junit)
@@ -61,6 +59,7 @@ android {
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        consumerProguardFiles("consumer-rules.pro")
     }
 }
 

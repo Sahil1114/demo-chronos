@@ -7,6 +7,8 @@ import io.github.sahilmakkar.chronos.task.model.TaskInfo
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
+import io.github.sahilmakkar.chronos.task.request.oneTimeTaskRequest
+import io.github.sahilmakkar.chronos.task.request.withInputData
 import io.github.sahilmakkar.chronos.worker.ChronosWorkers
 import io.github.sahilmakkar.chronos.worker.TaskWorker
 import kotlinx.coroutines.flow.first
@@ -86,7 +88,11 @@ class JvmChronosTest {
     @Test
     fun testUniqueWorkPolicyKeep(): Unit =
         runBlocking {
-            val req1 = OneTimeTaskRequest.Builder(workerClass = SuccessWorker::class).build()
+            val req1 =
+                OneTimeTaskRequest
+                    .Builder(workerClass = SuccessWorker::class)
+                    .setInitialDelay(10.minutes)
+                    .build()
             val req2 = OneTimeTaskRequest.Builder(workerClass = SuccessWorker::class).build()
 
             chronos.enqueueTask(
@@ -94,7 +100,7 @@ class JvmChronosTest {
                 policy = ExistingTaskPolicy.KEEP,
                 request = req1,
             )
-            awaitState(id = req1.id, state = TaskState.SUCCEEDED)
+            awaitState(id = req1.id, state = TaskState.ENQUEUED)
 
             chronos.enqueueTask(
                 name = "unique_job",
@@ -102,6 +108,7 @@ class JvmChronosTest {
                 request = req2,
             )
 
+            kotlinx.coroutines.delay(200)
             val info2 = chronos.observeTask(req2.id).first()
             assertNull(actual = info2)
         }
@@ -134,5 +141,117 @@ class JvmChronosTest {
 
             chronos.cancelTaskByTag("smoke-tag")
             awaitState(req.id, TaskState.CANCELLED)
+        }
+
+    class OutputProducerWorker(
+        data: TaskData,
+    ) : TaskWorker(inputData = data) {
+        override suspend fun doWork(): TaskResult =
+            TaskResult.Success(outputData = taskDataOf("token" to "abc-123", "count" to 5))
+    }
+
+    class OutputConsumerWorker(
+        data: TaskData,
+    ) : TaskWorker(inputData = data) {
+        override suspend fun doWork(): TaskResult {
+            val token = inputData.getString("token") ?: "missing"
+            val count = inputData.getInt("count", 0)
+            val bonus = inputData.getInt("bonus", 0)
+            return TaskResult.Success(outputData = taskDataOf("combined" to "$token:${count + bonus}"))
+        }
+    }
+
+    class ZeroArgCleanupWorker : TaskWorker() {
+        override suspend fun doWork(): TaskResult = TaskResult.Success(outputData = taskDataOf("cleaned" to true))
+    }
+
+    class TimeoutStopWorker(
+        data: TaskData,
+    ) : TaskWorker(inputData = data) {
+        override suspend fun doWork(): TaskResult {
+            kotlinx.coroutines.delay(5000)
+            return TaskResult.Success()
+        }
+
+        override suspend fun onStopped(reason: io.github.sahilmakkar.chronos.worker.StopReason) {
+            lastStopReason = reason
+        }
+
+        companion object {
+            @Volatile
+            var lastStopReason: io.github.sahilmakkar.chronos.worker.StopReason? = null
+        }
+    }
+
+    @Test
+    fun testTaskGraphAndChainOutputMergingAndQueriesAndPruning(): Unit =
+        runBlocking {
+            ChronosWorkers.register(OutputProducerWorker::class.qualifiedName!!) { OutputProducerWorker(it) }
+            ChronosWorkers.register(OutputConsumerWorker::class.qualifiedName!!) { OutputConsumerWorker(it) }
+            ChronosWorkers.register(ZeroArgCleanupWorker::class.qualifiedName!!) { ZeroArgCleanupWorker() }
+
+            val p1 = oneTimeTaskRequest<OutputProducerWorker> {
+                addTag("dag-tag")
+            }
+            val c1 = oneTimeTaskRequest<OutputConsumerWorker> {
+                withInputData { put("bonus", 10) }
+                addTag("dag-tag")
+            }
+            val cleanup = oneTimeTaskRequest<ZeroArgCleanupWorker> {
+                addTag("dag-tag")
+            }
+
+            chronos.enqueue(chronos.beginWith(listOf(p1)).then(c1).then(cleanup))
+
+            val terminalC1 = chronos.awaitTask(c1.id)
+            assertNotNull(terminalC1)
+            assertEquals(TaskState.SUCCEEDED, terminalC1.state)
+            assertEquals("abc-123:15", terminalC1.outputData.getString("combined"))
+            assertEquals(setOf("dag-tag"), terminalC1.tags)
+
+            val terminalCleanup = chronos.awaitTask(cleanup.id)
+            assertEquals(true, terminalCleanup?.outputData?.getBoolean("cleaned", false))
+
+            val byTag = chronos.getTasksByTag("dag-tag")
+            assertEquals(3, byTag.size)
+
+            val fetched = chronos.getTask(c1.id)
+            assertEquals(TaskState.SUCCEEDED, fetched?.state)
+
+            val pruned = chronos.pruneFinishedTasks()
+            assertEquals(3, pruned)
+            assertNull(chronos.getTask(c1.id))
+        }
+
+    @Test
+    fun testCancelAndObserveByNameAndTimeoutOnStopped(): Unit =
+        runBlocking {
+            TimeoutStopWorker.lastStopReason = null
+            ChronosWorkers.register(TimeoutStopWorker::class.qualifiedName!!) { TimeoutStopWorker(it) }
+
+            val delayed =
+                io.github.sahilmakkar.chronos.task.request.oneTimeTaskRequest<SuccessWorker> {
+                    setInitialDelay(10.minutes)
+                }
+            chronos.enqueueTask("named_job", ExistingTaskPolicy.REPLACE, delayed)
+
+            withTimeoutOrNull(5000) {
+                chronos.observeTasksByName("named_job").first { it.isNotEmpty() }
+            } ?: fail("Timed out waiting for named_job")
+
+            assertEquals(1, chronos.getTasksByName("named_job").size)
+            chronos.cancelTaskByName("named_job")
+
+            val cancelled = awaitState(delayed.id, TaskState.CANCELLED)
+            assertEquals("named_job", cancelled.uniqueName)
+
+            val timeoutReq =
+                io.github.sahilmakkar.chronos.task.request.oneTimeTaskRequest<TimeoutStopWorker> {
+                    setTimeout(50.milliseconds)
+                }
+            chronos.enqueueTask("timeout_job", ExistingTaskPolicy.REPLACE, timeoutReq)
+            val failed = awaitState(timeoutReq.id, TaskState.FAILED)
+            assertEquals("Task timed out after 50ms", failed.errorMessage)
+            assertEquals(io.github.sahilmakkar.chronos.worker.StopReason.TIMEOUT, TimeoutStopWorker.lastStopReason)
         }
 }

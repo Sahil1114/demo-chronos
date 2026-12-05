@@ -54,7 +54,11 @@ internal fun buildIosChronos(
 ): ChronosEngine {
     val coroutineScope = CoroutineScope(context = SupervisorJob() + Dispatchers.Default)
     val db = createRoomDatabase(support = support)
-    val networkChecker = IosNetworkChecker()
+    lateinit var daemon: Daemon
+    val networkChecker =
+        IosNetworkChecker(
+            onConnectivityChanged = { daemon.triggerWake() },
+        )
 
     val taskExecutor = InProcessTaskExecutor(db = db, registry = registry)
     val constraintVerifier = IosConstraintVerifier(networkChecker = networkChecker)
@@ -77,7 +81,7 @@ internal fun buildIosChronos(
             wakeScheduler = wakeScheduler,
         )
 
-    val daemon =
+    daemon =
         Daemon(
             coroutineScope = coroutineScope,
             coordinator = coordinator,

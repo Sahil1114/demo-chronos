@@ -5,7 +5,7 @@ package io.github.sahilmakkar.chronos
  *
  * Encapsulates target-specific context and system services:
  * - **Android:** Wraps an Android [android.content.Context] (e.g. `ApplicationContext`), used for SQLite database
- *   creation, WorkManager scheduling, and system service monitoring.
+ *   creation, `JobScheduler` wake scheduling, and system service monitoring.
  * - **iOS/Apple:** Parameterless constructor initializing Apple Foundation and `BGTaskScheduler` infrastructure.
  * - **JVM:** Parameterless constructor configuring bundled SQLite and native threads.
  *

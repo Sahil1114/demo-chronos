@@ -8,7 +8,7 @@ import android.content.Context
  * It is recommended to pass an `Application` context to prevent activity context leaks across
  * background execution lifecycles.
  *
- * @property context Application context used for Room database creation, system service monitoring, and WorkManager wake scheduling.
+ * @property context Application context used for Room database creation, system service monitoring, and [android.app.job.JobScheduler] wake scheduling.
  *
  * @see Chronos.Companion.initialize
  */

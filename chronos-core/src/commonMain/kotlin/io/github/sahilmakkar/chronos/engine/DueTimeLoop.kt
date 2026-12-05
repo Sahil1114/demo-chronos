@@ -36,19 +36,32 @@ internal class DueTimeLoop(
     private val db: ChronosDatabase,
     private val coordinator: TaskCoordinator,
     private val clock: Clock = Clock.System,
-    private val blockedRecheckInterval: Duration = 15.seconds
+    private val blockedRecheckInterval: Duration = 15.seconds,
+    private val onError: (Throwable) -> Unit = {},
 ) {
     private var loopJob: Job? = null
+    private var wakeChannel: Channel<Unit>? = null
+
+    fun triggerWake() {
+        wakeChannel?.trySend(Unit)
+    }
 
     fun start(coroutineScope: CoroutineScope) {
-        val wakeChannel = Channel<Unit>(capacity = Channel.CONFLATED)
+        val channel = Channel<Unit>(capacity = Channel.CONFLATED)
+        wakeChannel = channel
 
         loopJob = coroutineScope.launch {
             val states = listOf(TaskState.ENQUEUED, TaskState.RETRYING)
 
             launch {
-                for (unit in wakeChannel) {
-                    coordinator.runPendingTasks()
+                for (unit in channel) {
+                    try {
+                        coordinator.runPendingTasks()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        onError(e)
+                    }
                 }
             }
 
@@ -63,13 +76,14 @@ internal class DueTimeLoop(
                     }
 
                     while (isActive) {
-                        wakeChannel.send(Unit)
+                        channel.send(Unit)
                         delay(duration = blockedRecheckInterval)
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                onError(e)
             }
         }
     }
@@ -77,12 +91,16 @@ internal class DueTimeLoop(
     fun stop() {
         val job = loopJob
         loopJob = null
+        wakeChannel?.close()
+        wakeChannel = null
         job?.cancel()
     }
 
     suspend fun stopAndJoin() {
         val job = loopJob
         loopJob = null
+        wakeChannel?.close()
+        wakeChannel = null
         job?.cancelAndJoin()
     }
 }

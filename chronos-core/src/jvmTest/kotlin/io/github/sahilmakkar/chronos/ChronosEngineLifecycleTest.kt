@@ -51,6 +51,8 @@ class ChronosEngineLifecycleTest {
                 object : TaskEnqueuer {
                     override fun enqueue(chain: io.github.sahilmakkar.chronos.task.TaskChain) {}
 
+                    override fun enqueue(graph: io.github.sahilmakkar.chronos.task.TaskGraph) {}
+
                     override fun enqueueTask(
                         name: String,
                         policy: ExistingTaskPolicy,
@@ -68,6 +70,8 @@ class ChronosEngineLifecycleTest {
                     override fun cancelTaskById(id: String) {}
 
                     override fun cancelTaskByTag(tag: String) {}
+
+                    override fun cancelTaskByName(name: String) {}
 
                     override fun cancelAllTasks() {}
                 }

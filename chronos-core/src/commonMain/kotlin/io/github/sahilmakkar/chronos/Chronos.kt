@@ -1,6 +1,8 @@
 package io.github.sahilmakkar.chronos
 
 import io.github.sahilmakkar.chronos.task.TaskChain
+import io.github.sahilmakkar.chronos.task.TaskContinuation
+import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.model.TaskInfo
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
@@ -8,6 +10,7 @@ import io.github.sahilmakkar.chronos.task.request.PeriodicTaskRequest
 import io.github.sahilmakkar.chronos.task.request.TaskRequest
 import io.github.sahilmakkar.chronos.worker.WorkerRegistry
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 /**
  * Main entry point and coordinator for the Chronos background task scheduling framework.
@@ -27,8 +30,8 @@ import kotlinx.coroutines.flow.Flow
  *   [io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy] (`KEEP`, `REPLACE`, or `APPEND`).
  * - **Real-Time Observation:** Observe reactive [Flow] streams of task lifecycle states, progress payloads,
  *   and terminal outputs.
- * - **Platform-Native Background Wake-Up:** Integrates with Android WorkManager via a wake-up worker
- *   ([ChronosWakeWorker]) and iOS `BGTaskScheduler` to wake the runtime when scheduled tasks are due.
+ * - **Platform-Native Background Wake-Up:** Integrates with Android `JobScheduler` via a wake-up service
+ *   ([ChronosJobService]) and iOS `BGTaskScheduler` to wake the runtime when scheduled tasks are due.
  *
  * ### Example Initialization:
  * ```kotlin
@@ -114,6 +117,28 @@ public interface Chronos : AutoCloseable {
     public fun enqueue(chain: TaskChain)
 
     /**
+     * Enqueues a Directed Acyclic Graph (DAG) of dependent tasks in a single atomic database transaction.
+     *
+     * Supports arbitrary fan-out, fan-in, diamond, and multi-root topologies. Each downstream task
+     * remains [io.github.sahilmakkar.chronos.task.TaskState.ENQUEUED] until all of its incoming parent
+     * dependency edges are satisfied.
+     *
+     * @param graph The validated DAG specifying task nodes and dependency edges.
+     * @see TaskGraph
+     * @see TaskContinuation
+     */
+    public fun enqueue(graph: TaskGraph)
+
+    /**
+     * Enqueues a fluent [TaskContinuation] by converting it into a validated [TaskGraph].
+     *
+     * @param continuation The continuation DAG builder to materialize and enqueue.
+     * @throws io.github.sahilmakkar.chronos.task.CyclicDependencyException if a cycle is detected.
+     * @see TaskContinuation
+     */
+    public fun enqueue(continuation: TaskContinuation): Unit = enqueue(graph = continuation.toTaskGraph())
+
+    /**
      * Cancels an individual task by its unique canonical ID.
      *
      * If the task is currently active ([io.github.sahilmakkar.chronos.task.TaskState.ENQUEUED],
@@ -138,6 +163,13 @@ public interface Chronos : AutoCloseable {
      * @param tag Categorization tag associated with the tasks to cancel.
      */
     public fun cancelTaskByTag(tag: String)
+
+    /**
+     * Cancels all active tasks associated with the unique [name], cascading cancellation to downstream dependents.
+     *
+     * @param name Unique task name passed to [enqueueTask] or [enqueuePeriodicTask].
+     */
+    public fun cancelTaskByName(name: String)
 
     /**
      * Cancels all active tasks currently tracked by the Chronos database.
@@ -173,6 +205,36 @@ public interface Chronos : AutoCloseable {
     public fun observeTasksByTag(tag: String): Flow<List<TaskInfo>>
 
     /**
+     * Observes real-time execution status updates for all tasks holding the specified unique [name].
+     *
+     * @param name Unique task name identifier to observe.
+     * @return Cold [Flow] emitting lists of matching [TaskInfo] snapshots.
+     */
+    public fun observeTasksByName(name: String): Flow<List<TaskInfo>>
+
+    /**
+     * Returns the current [TaskInfo] snapshot for the task with [id], or `null` if not found.
+     */
+    public suspend fun getTask(id: String): TaskInfo?
+
+    /**
+     * Returns the current [TaskInfo] snapshots for all tasks carrying [tag].
+     */
+    public suspend fun getTasksByTag(tag: String): List<TaskInfo>
+
+    /**
+     * Returns the current [TaskInfo] snapshots for all tasks holding the unique [name].
+     */
+    public suspend fun getTasksByName(name: String): List<TaskInfo>
+
+    /**
+     * Deletes completed tasks in terminal states (`SUCCEEDED`, `FAILED`, `CANCELLED`) from persistence.
+     *
+     * @return Number of deleted task records.
+     */
+    public suspend fun pruneFinishedTasks(): Int
+
+    /**
      * Manually triggers an immediate execution pass for all pending eligible tasks.
      *
      * Queries the database for tasks in [io.github.sahilmakkar.chronos.task.TaskState.ENQUEUED] or
@@ -205,9 +267,7 @@ public interface Chronos : AutoCloseable {
  * @param support Platform-specific environment bindings (such as `Context` on Android).
  * @return The newly initialized [Chronos] singleton instance.
  */
-public expect fun Chronos.Companion.initialize(
-    support: PlatformSupport,
-): Chronos
+public expect fun Chronos.Companion.initialize(support: PlatformSupport): Chronos
 
 /**
  * Returns the currently initialized process-wide Chronos singleton instance.
@@ -251,3 +311,21 @@ public fun Chronos.Companion.setForTesting(instance: Chronos): Unit = ChronosReg
  * @see TaskChain
  */
 public fun Chronos.beginWith(request: TaskRequest): TaskChain = TaskChain.start(request = request)
+
+/**
+ * Suspends until the task with [id] reaches a terminal state (`SUCCEEDED`, `FAILED`, or `CANCELLED`),
+ * returning the terminal [TaskInfo] or `null` if the task does not exist.
+ */
+public suspend fun Chronos.awaitTask(id: String): TaskInfo? = observeTask(id = id).first { info -> info == null || info.isFinished }
+
+/**
+ * Begins a parallel DAG continuation starting with the specified batch of root [requests].
+ *
+ * Additional steps can be chained via [TaskContinuation.then] and combined with other branches
+ * via [TaskContinuation.combine].
+ *
+ * @param requests Initial root task requests that execute concurrently with no upstream parents.
+ * @return A new [TaskContinuation] whose frontier consists of [requests].
+ * @see TaskContinuation
+ */
+public fun Chronos.beginWith(requests: List<TaskRequest>): TaskContinuation = TaskContinuation.start(requests = requests)

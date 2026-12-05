@@ -16,11 +16,19 @@ class WorkerProcessorSampleTest {
         assertTrue(actual = ChronosWorkers.isRegistered(className = "io.github.sahilmakkar.chronos.sample.SampleFailureWorker"))
         assertTrue(actual = ChronosWorkers.isRegistered(className = "io.github.sahilmakkar.chronos.sample.SampleRetryWorker"))
         assertTrue(actual = ChronosWorkers.isRegistered(className = "io.github.sahilmakkar.chronos.sample.SampleAdditionalWorker"))
+        assertTrue(actual = ChronosWorkers.isRegistered(className = "io.github.sahilmakkar.chronos.sample.SampleZeroArgWorker"))
 
         val registry =
             WorkerRegistry().apply {
                 registerGeneratedWorkers()
             }
+        assertNotNull(
+            actual =
+                registry.createWorker(
+                    className = "io.github.sahilmakkar.chronos.sample.SampleZeroArgWorker",
+                    inputData = taskDataOf(),
+                ),
+        )
         assertNotNull(
             actual =
                 registry.createWorker(

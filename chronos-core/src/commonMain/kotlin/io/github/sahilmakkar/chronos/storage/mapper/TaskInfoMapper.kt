@@ -13,10 +13,14 @@ import io.github.sahilmakkar.chronos.task.model.fromJson
  *
  * @return An immutable [TaskInfo] snapshot representing the current persistent status of this task.
  */
-internal fun TaskEntity.toTaskInfo(): TaskInfo = TaskInfo(
+internal fun TaskEntity.toTaskInfo(tags: Set<String> = emptySet()): TaskInfo = TaskInfo(
     id = id,
     state = state,
     outputData = TaskData.fromJson(json = outputDataJson),
     progress = TaskData.fromJson(json = progressDataJson),
-    runAttemptCount = runAttemptCount
+    runAttemptCount = runAttemptCount,
+    tags = tags,
+    workerClassName = workerClassName,
+    uniqueName = uniqueTaskName,
+    scheduledAt = scheduledAt,
 )

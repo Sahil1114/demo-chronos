@@ -58,6 +58,61 @@ public data class TaskData(public val values: Map<String, Any> = emptyMap()) {
         values[key] as? Boolean ?: defaultValue
 
     /**
+     * Retrieves the List value associated with [key], or null if absent or not a [List].
+     */
+    public fun getList(key: String): List<Any>? =
+        (values[key] as? List<*>)?.filterNotNull()
+
+    /**
+     * Retrieves a list of [String] values associated with [key], or null if absent or incompatible.
+     */
+    public fun getStringList(key: String): List<String>? {
+        val list = values[key] as? List<*> ?: return null
+        return list.map { it as? String ?: return null }
+    }
+
+    /**
+     * Retrieves a list of [Int] values associated with [key], or null if absent or incompatible.
+     */
+    public fun getIntList(key: String): List<Int>? {
+        val list = values[key] as? List<*> ?: return null
+        return list.map { (it as? Number)?.toInt() ?: return null }
+    }
+
+    /**
+     * Retrieves a list of [Long] values associated with [key], or null if absent or incompatible.
+     */
+    public fun getLongList(key: String): List<Long>? {
+        val list = values[key] as? List<*> ?: return null
+        return list.map { (it as? Number)?.toLong() ?: return null }
+    }
+
+    /**
+     * Retrieves a list of [Double] values associated with [key], or null if absent or incompatible.
+     */
+    public fun getDoubleList(key: String): List<Double>? {
+        val list = values[key] as? List<*> ?: return null
+        return list.map { (it as? Number)?.toDouble() ?: return null }
+    }
+
+    /**
+     * Retrieves a list of [Boolean] values associated with [key], or null if absent or incompatible.
+     */
+    public fun getBooleanList(key: String): List<Boolean>? {
+        val list = values[key] as? List<*> ?: return null
+        return list.map { it as? Boolean ?: return null }
+    }
+
+    /**
+     * Merges this [TaskData] with [other], with entries in [other] taking precedence on key collisions.
+     */
+    public fun mergeWith(other: TaskData): TaskData {
+        if (other.isEmpty()) return this
+        if (this.isEmpty()) return other
+        return TaskData(values = this.values + other.values)
+    }
+
+    /**
      * Returns an immutable copy of the key-value map.
      */
     public fun toMap(): Map<String, Any> = values

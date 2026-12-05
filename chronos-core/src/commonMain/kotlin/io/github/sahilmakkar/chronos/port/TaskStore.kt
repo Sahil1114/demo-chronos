@@ -13,18 +13,38 @@ internal interface TaskStore {
 
     /**
      * Emits state snapshots for the task matching [id].
-     *
-     * @param id The canonical UUID string of the task.
-     * @return A cold [Flow] that emits [TaskInfo] snapshots whenever the task record changes,
-     *   or `null` if the record does not exist.
      */
     fun observeTask(id: String): Flow<TaskInfo?>
 
     /**
      * Emits updated lists of state snapshots for all tasks carrying [tag].
-     *
-     * @param tag The tag string associated with the tasks.
-     * @return A cold [Flow] emitting lists of [TaskInfo] records whenever any matching task changes.
      */
     fun observeTasksByTag(tag: String): Flow<List<TaskInfo>>
+
+    /**
+     * Emits updated lists of state snapshots for all tasks holding unique [name].
+     */
+    fun observeTasksByName(name: String): Flow<List<TaskInfo>>
+
+    /**
+     * Returns the current [TaskInfo] snapshot for [id], or `null` if not found.
+     */
+    suspend fun getTask(id: String): TaskInfo?
+
+    /**
+     * Returns current [TaskInfo] snapshots for all tasks carrying [tag].
+     */
+    suspend fun getTasksByTag(tag: String): List<TaskInfo>
+
+    /**
+     * Returns current [TaskInfo] snapshots for all tasks holding unique [name].
+     */
+    suspend fun getTasksByName(name: String): List<TaskInfo>
+
+    /**
+     * Deletes all tasks in terminal states (`SUCCEEDED`, `FAILED`, `CANCELLED`).
+     *
+     * @return Number of deleted task records.
+     */
+    suspend fun pruneFinishedTasks(): Int
 }

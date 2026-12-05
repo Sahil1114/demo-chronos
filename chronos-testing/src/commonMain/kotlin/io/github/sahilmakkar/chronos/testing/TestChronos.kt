@@ -2,19 +2,30 @@ package io.github.sahilmakkar.chronos.testing
 
 import io.github.sahilmakkar.chronos.Chronos
 import io.github.sahilmakkar.chronos.task.TaskChain
+import io.github.sahilmakkar.chronos.task.TaskDependencyEdge
+import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.TaskResult
 import io.github.sahilmakkar.chronos.task.TaskState
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.model.TaskInfo
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
+import io.github.sahilmakkar.chronos.task.policy.BackoffPolicy
+import io.github.sahilmakkar.chronos.task.policy.DependentTaskPolicy
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
 import io.github.sahilmakkar.chronos.task.request.PeriodicTaskRequest
 import io.github.sahilmakkar.chronos.task.request.TaskRequest
+import io.github.sahilmakkar.chronos.worker.InternalChronosApi
+import io.github.sahilmakkar.chronos.worker.StopReason
 import io.github.sahilmakkar.chronos.worker.WorkerRegistry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeout
+import kotlin.jvm.JvmOverloads
+import kotlin.time.Duration
 
 /**
  * Fully in-memory, deterministic implementation of [Chronos] designed for unit and integration testing.
@@ -62,23 +73,60 @@ import kotlinx.coroutines.flow.map
  *
  * @property registry Worker registry instance used to instantiate workers during [runPendingTasksNow].
  */
-public class TestChronos(
+public class TestChronos @JvmOverloads constructor(
     public override val registry: WorkerRegistry = WorkerRegistry(),
+    public val clock: FakeClock = FakeClock(),
+    public var constraintEvaluator: (TaskRequest) -> Boolean = { true },
 ) : Chronos {
     /**
      * In-memory buffer of all currently pending, unexecuted [TaskRequest] instances.
      *
      * Requests are added upon calling [enqueue] and removed as they are executed during [runPendingTasksNow].
      */
-    public val enqueuedRequests: MutableList<TaskRequest> = mutableListOf<TaskRequest>()
+    public val enqueuedRequests: MutableList<TaskRequest> = mutableListOf()
 
+    private val requestsById = mutableMapOf<String, TaskRequest>()
+    private val pendingQueue = mutableListOf<TaskRequest>()
     private val taskTags = mutableMapOf<String, Set<String>>()
+    private val taskNames = mutableMapOf<String, String>()
+    private val scheduledAtById = mutableMapOf<String, Long>()
+    private val dependencyEdges = mutableListOf<TaskDependencyEdge>()
+    private val incomingEdgesByChild = mutableMapOf<String, MutableList<TaskDependencyEdge>>()
+    private val outgoingEdgesByParent = mutableMapOf<String, MutableList<TaskDependencyEdge>>()
     private val taskInfos = MutableStateFlow<Map<String, TaskInfo>>(emptyMap())
 
-    private fun enqueueInternal(request: TaskRequest) {
+    private enum class DependencyResolution {
+        READY,
+        BLOCKED,
+        FAIL_PROPAGATED,
+        CANCEL_PROPAGATED,
+    }
+
+    private fun enqueueInternal(
+        request: TaskRequest,
+        uniqueName: String? = null,
+    ) {
         enqueuedRequests.add(request)
+        pendingQueue.add(request)
+        requestsById[request.id] = request
         taskTags[request.id] = request.tags
+        scheduledAtById[request.id] = clock.nowMs + request.initialDelay.inWholeMilliseconds
+        if (uniqueName != null) {
+            taskNames[request.id] = uniqueName
+        }
         updateTaskInfo(id = request.id, state = TaskState.ENQUEUED)
+    }
+
+    private fun recordEdge(edge: TaskDependencyEdge) {
+        val exists =
+            dependencyEdges.any {
+                it.parentTaskId == edge.parentTaskId && it.childTaskId == edge.childTaskId
+            }
+        if (!exists) {
+            dependencyEdges.add(edge)
+            incomingEdgesByChild.getOrPut(edge.childTaskId) { mutableListOf() }.add(edge)
+            outgoingEdgesByParent.getOrPut(edge.parentTaskId) { mutableListOf() }.add(edge)
+        }
     }
 
     /**
@@ -95,68 +143,147 @@ public class TestChronos(
         policy: ExistingTaskPolicy,
         request: OneTimeTaskRequest,
     ) {
-        enqueueInternal(request = request)
+        val activeIds = activeTaskIdsByName(name)
+        when (policy) {
+            ExistingTaskPolicy.KEEP -> {
+                if (activeIds.isNotEmpty()) return
+            }
+
+            ExistingTaskPolicy.REPLACE -> {
+                activeIds.forEach { cancelTaskById(id = it) }
+            }
+
+            ExistingTaskPolicy.APPEND -> {
+                val leaves = findLeavesByName(name)
+                if (leaves.isNotEmpty()) {
+                    leaves.forEach { leafId ->
+                        recordEdge(
+                            TaskDependencyEdge(
+                                parentTaskId = leafId,
+                                childTaskId = request.id,
+                                failurePolicy = DependentTaskPolicy.STOP_ON_FAILURE,
+                            ),
+                        )
+                    }
+                    enqueueInternal(request = request, uniqueName = name)
+                    return
+                }
+            }
+        }
+        detachName(name)
+        enqueueInternal(request = request, uniqueName = name)
     }
 
     /**
      * Enqueues a unique periodic task into the in-memory test queue.
      *
-     * In this in-memory test double, adds [request] to pending tasks.
-     *
-     * @param name Unique task name.
-     * @param policy Collision resolution policy.
-     * @param request The periodic task request to enqueue.
+     * Honors [ExistingTaskPolicy.KEEP] and [ExistingTaskPolicy.REPLACE]; rejects [ExistingTaskPolicy.APPEND].
      */
     public override fun enqueuePeriodicTask(
         name: String,
         policy: ExistingTaskPolicy,
         request: PeriodicTaskRequest,
     ) {
-        enqueueInternal(request = request)
+        require(value = policy != ExistingTaskPolicy.APPEND) {
+            "APPEND policy is not supported for periodic work."
+        }
+        val activeIds = activeTaskIdsByName(name)
+        when (policy) {
+            ExistingTaskPolicy.KEEP -> {
+                if (activeIds.isNotEmpty()) return
+            }
+
+            ExistingTaskPolicy.REPLACE -> {
+                activeIds.forEach { cancelTaskById(id = it) }
+            }
+
+            ExistingTaskPolicy.APPEND -> error("APPEND is rejected by require() above")
+        }
+        detachName(name)
+        enqueueInternal(request = request, uniqueName = name)
+    }
+
+    private fun activeTaskIdsByName(name: String): List<String> {
+        val infos = taskInfos.value
+        return taskNames
+            .filter { (id, uniqueName) -> uniqueName == name && infos[id]?.isFinished == false }
+            .keys
+            .toList()
+    }
+
+    private fun findLeavesByName(name: String): List<String> =
+        taskNames
+            .filter { (id, uniqueName) ->
+                uniqueName == name && outgoingEdgesByParent[id].isNullOrEmpty()
+            }.keys
+            .toList()
+
+    private fun detachName(name: String) {
+        val toDetach = taskNames.filter { (_, uniqueName) -> uniqueName == name }.keys.toList()
+        toDetach.forEach { taskNames.remove(it) }
     }
 
     /**
-     * Enqueues all requests belonging to a sequential [TaskChain].
+     * Enqueues all requests and dependency edges belonging to a sequential [TaskChain].
      *
-     * Iterates through [TaskChain.requests] and enqueues each request individually into memory.
-     *
-     * @param chain The task chain containing sequential requests.
+     * @param chain The task chain containing sequential requests and failure policies.
      */
     public override fun enqueue(chain: TaskChain) {
-        chain.requests.forEach { enqueueInternal(request = it) }
+        enqueue(graph = chain.toTaskGraph())
     }
 
     /**
-     * Cancels an enqueued or running task identified by [id].
+     * Enqueues all requests and dependency edges belonging to a [TaskGraph] in topological order.
      *
-     * Transitions the matching task's in-memory status to [TaskState.CANCELLED] and emits
-     * the updated snapshot to all active observers.
+     * @param graph The validated DAG containing tasks and dependency edges.
+     */
+    public override fun enqueue(graph: TaskGraph) {
+        graph.edges.forEach { edge -> recordEdge(edge = edge) }
+        graph.topologicalOrder().forEach { enqueueInternal(request = it) }
+    }
+
+    /**
+     * Cancels an enqueued or running task identified by [id] and cascades cancellation to downstream dependents.
+     *
+     * Transitions the matching active task's in-memory status (and any active downstream dependents)
+     * to [TaskState.CANCELLED] and emits the updated snapshots to all active observers.
      *
      * @param id The canonical UUID string of the task to cancel.
      */
     public override fun cancelTaskById(id: String) {
+        val current = taskInfos.value[id] ?: return
+        if (current.isFinished) return
         updateTaskInfo(id = id, state = TaskState.CANCELLED)
+        cancelDownstream(parentId = id)
     }
 
     /**
-     * Cancels all tasks currently carrying the specified [tag].
-     *
-     * Finds every task associated with [tag] and transitions its state to [TaskState.CANCELLED].
+     * Cancels all active tasks currently carrying the specified [tag] and cascades cancellation downstream.
      *
      * @param tag Tag grouping string.
      */
     public override fun cancelTaskByTag(tag: String) {
-        val idsToCancel = taskTags.filter { (_, tags) -> tag in tags }.keys
+        val idsToCancel = taskTags.filter { (_, tags) -> tag in tags }.keys.toList()
         idsToCancel.forEach { cancelTaskById(id = it) }
     }
 
     /**
-     * Cancels all tracked tasks in the in-memory store.
+     * Cancels all active tasks associated with the unique [name] and cascades cancellation downstream.
      *
-     * Transitions every known task to [TaskState.CANCELLED].
+     * @param name Unique task name identifier.
+     */
+    public override fun cancelTaskByName(name: String) {
+        val idsToCancel = taskNames.filter { (_, uniqueName) -> uniqueName == name }.keys.toList()
+        idsToCancel.forEach { cancelTaskById(id = it) }
+    }
+
+    /**
+     * Cancels all active tasks in the in-memory store.
+     *
+     * Transitions every active task to [TaskState.CANCELLED] while leaving terminal tasks unchanged.
      */
     public override fun cancelAllTasks() {
-        taskInfos.value.keys.forEach { cancelTaskById(id = it) }
+        taskInfos.value.keys.toList().forEach { cancelTaskById(id = it) }
     }
 
     /**
@@ -185,59 +312,336 @@ public class TestChronos(
         }
 
     /**
-     * Synchronously executes all currently queued tasks in [enqueuedRequests] on the caller coroutine.
+     * Returns a reactive [Flow] streaming a list of state updates for all tasks holding [name].
      *
-     * For each pending task:
-     * 1. Transitions the task state to [TaskState.RUNNING] and increments [TaskInfo.runAttemptCount].
-     * 2. Resolves and instantiates the worker via [registry].
-     * 3. Invokes [io.github.sahilmakkar.chronos.worker.TaskWorker.doWork].
-     * 4. Updates the task state to [TaskState.SUCCEEDED] (with output payload), [TaskState.FAILED]
-     *    (with failure output or exception details), or [TaskState.RETRYING].
-     * 5. Removes the executed request from [enqueuedRequests].
+     * @param name Unique task name identifier.
+     * @return A cold [Flow] emitting lists of matching [TaskInfo] snapshots.
+     */
+    public override fun observeTasksByName(name: String): Flow<List<TaskInfo>> =
+        taskInfos.map { map ->
+            val matchingIds = taskNames.filter { (_, uniqueName) -> uniqueName == name }.keys
+            matchingIds.mapNotNull { map[it] }
+        }
+
+    /**
+     * Returns the current [TaskInfo] snapshot for the task with [id], or `null` if not found.
+     */
+    public override suspend fun getTask(id: String): TaskInfo? = taskInfos.value[id]
+
+    /**
+     * Returns the current [TaskInfo] snapshots for all tasks carrying [tag].
+     */
+    public override suspend fun getTasksByTag(tag: String): List<TaskInfo> {
+        val map = taskInfos.value
+        val matchingIds = taskTags.filter { (_, tags) -> tag in tags }.keys
+        return matchingIds.mapNotNull { map[it] }
+    }
+
+    /**
+     * Returns the current [TaskInfo] snapshots for all tasks holding [name].
+     */
+    public override suspend fun getTasksByName(name: String): List<TaskInfo> {
+        val map = taskInfos.value
+        val matchingIds = taskNames.filter { (_, uniqueName) -> uniqueName == name }.keys
+        return matchingIds.mapNotNull { map[it] }
+    }
+
+    /**
+     * Removes all tasks currently in terminal states (`SUCCEEDED`, `FAILED`, `CANCELLED`) from memory.
+     *
+     * @return Number of removed task records.
+     */
+    public override suspend fun pruneFinishedTasks(): Int {
+        val finishedIds = taskInfos.value.filterValues { it.isFinished }.keys
+        if (finishedIds.isEmpty()) return 0
+        enqueuedRequests.removeAll { it.id in finishedIds }
+        pendingQueue.removeAll { it.id in finishedIds }
+        finishedIds.forEach { id ->
+            taskTags.remove(id)
+            taskNames.remove(id)
+            requestsById.remove(id)
+            incomingEdgesByChild.remove(id)
+            outgoingEdgesByParent.remove(id)
+        }
+        dependencyEdges.removeAll { it.parentTaskId in finishedIds || it.childTaskId in finishedIds }
+        incomingEdgesByChild.values.forEach { edges -> edges.removeAll { it.parentTaskId in finishedIds } }
+        outgoingEdgesByParent.values.forEach { edges -> edges.removeAll { it.childTaskId in finishedIds } }
+        taskInfos.value = taskInfos.value - finishedIds
+        return finishedIds.size
+    }
+
+    /**
+     * Advances [clock] by [duration] and immediately executes all newly eligible pending tasks.
+     */
+    public suspend fun advanceTimeByAndRun(duration: Duration) {
+        clock.advance(ms = duration.inWholeMilliseconds)
+        runPendingTasksNow()
+    }
+
+    /**
+     * Synchronously executes all eligible queued tasks in [enqueuedRequests] on the caller coroutine,
+     * iterating until no eligible tasks remain.
      */
     public override suspend fun runPendingTasksNow() {
-        val iterator = enqueuedRequests.iterator()
-        while (iterator.hasNext()) {
-            val req = iterator.next()
-            updateTaskInfo(id = req.id, state = TaskState.RUNNING)
-            try {
-                val worker = registry.createWorker(className = req.workerClassName, inputData = req.taskData)
-                val res = worker.doWork()
-                when (res) {
-                    is TaskResult.Success -> {
-                        updateTaskInfo(
-                            id = req.id,
-                            state = TaskState.SUCCEEDED,
-                            output = res.outputData,
-                        )
+        while (true) {
+            var progressed = false
+            val nowMs = clock.nowMs
+            val snapshot = pendingQueue.sortedBy { scheduledAtById[it.id] ?: 0L }
+            for (req in snapshot) {
+                val info = taskInfos.value[req.id]
+                if (info == null || info.isFinished) {
+                    enqueuedRequests.removeAll { it === req }
+                    pendingQueue.removeAll { it === req }
+                    continue
+                }
+
+                when (resolveDependencies(taskId = req.id)) {
+                    DependencyResolution.BLOCKED -> continue
+                    DependencyResolution.CANCEL_PROPAGATED -> {
+                        updateTaskInfo(id = req.id, state = TaskState.CANCELLED)
+                        enqueuedRequests.removeAll { it === req }
+                        pendingQueue.removeAll { it === req }
+                        progressed = true
                     }
 
-                    is TaskResult.Failure -> {
-                        updateTaskInfo(
-                            id = req.id,
-                            state = TaskState.FAILED,
-                            output = res.outputData,
-                        )
+                    DependencyResolution.FAIL_PROPAGATED -> {
+                        updateTaskInfo(id = req.id, state = TaskState.FAILED)
+                        enqueuedRequests.removeAll { it === req }
+                        pendingQueue.removeAll { it === req }
+                        progressed = true
                     }
 
-                    TaskResult.Retry -> {
-                        updateTaskInfo(id = req.id, state = TaskState.RETRYING)
+                    DependencyResolution.READY -> {
+                        val dueAt = scheduledAtById[req.id] ?: 0L
+                        if (dueAt > nowMs || !constraintEvaluator(req)) {
+                            continue
+                        }
+                        enqueuedRequests.removeAll { it === req }
+                        pendingQueue.removeAll { it === req }
+                        executeRequest(req = req)
+                        progressed = true
                     }
                 }
-            } catch (e: Exception) {
-                updateTaskInfo(id = req.id, state = TaskState.FAILED)
             }
-            iterator.remove()
+            if (!progressed) {
+                break
+            }
         }
     }
 
     /**
-     * Closes the test instance, clearing all buffered requests, tag maps, and in-memory task states.
+     * Closes the test instance, clearing all buffered requests, dependency edges, tag maps, and in-memory task states.
      */
     public override fun close() {
         enqueuedRequests.clear()
+        pendingQueue.clear()
+        requestsById.clear()
         taskTags.clear()
+        taskNames.clear()
+        scheduledAtById.clear()
+        dependencyEdges.clear()
+        incomingEdgesByChild.clear()
+        outgoingEdgesByParent.clear()
         taskInfos.value = emptyMap()
+    }
+
+    private fun cancelDownstream(parentId: String) {
+        val queue = ArrayDeque<String>()
+        outgoingEdgesByParent[parentId]?.forEach { edge -> queue.addLast(edge.childTaskId) }
+        while (queue.isNotEmpty()) {
+            val childId = queue.removeFirst()
+            val childInfo = taskInfos.value[childId] ?: continue
+            if (!childInfo.isFinished) {
+                updateTaskInfo(id = childId, state = TaskState.CANCELLED)
+                outgoingEdgesByParent[childId]?.forEach { edge -> queue.addLast(edge.childTaskId) }
+            }
+        }
+    }
+
+    private fun resolveDependencies(taskId: String): DependencyResolution {
+        val incoming = incomingEdgesByChild[taskId]
+        if (incoming.isNullOrEmpty()) return DependencyResolution.READY
+
+        val snapshot = taskInfos.value
+        var hasBlockingFailure = false
+        var hasWaitingParent = false
+        for (edge in incoming) {
+            val parentState = snapshot[edge.parentTaskId]?.state
+            if (parentState == null) {
+                hasWaitingParent = true
+                continue
+            }
+            when (parentState) {
+                TaskState.SUCCEEDED -> Unit
+                TaskState.FAILED -> {
+                    if (edge.failurePolicy == DependentTaskPolicy.STOP_ON_FAILURE) {
+                        hasBlockingFailure = true
+                    }
+                }
+
+                TaskState.CANCELLED -> return DependencyResolution.CANCEL_PROPAGATED
+                TaskState.ENQUEUED,
+                TaskState.RUNNING,
+                TaskState.RETRYING,
+                -> hasWaitingParent = true
+            }
+        }
+        return when {
+            hasBlockingFailure -> DependencyResolution.FAIL_PROPAGATED
+            hasWaitingParent -> DependencyResolution.BLOCKED
+            else -> DependencyResolution.READY
+        }
+    }
+
+    private fun buildMergedInput(request: TaskRequest): TaskData {
+        val incoming = incomingEdgesByChild[request.id]
+        if (incoming.isNullOrEmpty()) return request.taskData
+
+        val snapshot = taskInfos.value
+        val parentOutputs =
+            incoming.mapNotNull { edge ->
+                val parentInfo = snapshot[edge.parentTaskId]
+                if (parentInfo?.state == TaskState.SUCCEEDED) parentInfo.outputData else null
+            }
+        if (parentOutputs.isEmpty()) return request.taskData
+        return request.inputMerger.merge(inputs = parentOutputs).mergeWith(other = request.taskData)
+    }
+
+    private suspend fun executeRequest(req: TaskRequest) {
+        val mergedInput = buildMergedInput(request = req)
+        updateTaskInfo(id = req.id, state = TaskState.RUNNING)
+        val worker =
+            try {
+                registry.createWorker(className = req.workerClassName, inputData = mergedInput)
+            } catch (e: Exception) {
+                if (taskInfos.value[req.id]?.state != TaskState.CANCELLED) {
+                    handleExecutionResult(
+                        req = req,
+                        result = TaskResult.Failure(outputData = taskDataOf("error" to (e.message ?: "Worker not registered"))),
+                    )
+                }
+                return
+            }
+
+        @OptIn(InternalChronosApi::class)
+        worker.setProgressListener { progressData ->
+            updateProgress(id = req.id, progress = progressData)
+        }
+
+        val res =
+            try {
+                val timeoutMs = req.timeout?.inWholeMilliseconds
+                if (timeoutMs != null && timeoutMs > 0) {
+                    withTimeout(timeoutMs) { worker.doWork() }
+                } else {
+                    worker.doWork()
+                }
+            } catch (_: TimeoutCancellationException) {
+                runCatching { worker.onStopped(StopReason.TIMEOUT) }
+                TaskResult.Failure(outputData = taskDataOf("error" to "Task timed out after ${req.timeout?.inWholeMilliseconds}ms"))
+            } catch (e: CancellationException) {
+                runCatching { worker.onStopped(StopReason.CANCELLED) }
+                throw e
+            } catch (e: Exception) {
+                TaskResult.Failure(outputData = taskDataOf("error" to (e.message ?: "Task execution failed")))
+            }
+
+        if (taskInfos.value[req.id]?.state == TaskState.CANCELLED) {
+            return
+        }
+        handleExecutionResult(req = req, result = res)
+    }
+
+    private fun handleExecutionResult(
+        req: TaskRequest,
+        result: TaskResult,
+    ) {
+        val repeatMs = req.repeatInterval?.inWholeMilliseconds
+        when (result) {
+            is TaskResult.Success -> {
+                if (repeatMs != null && repeatMs > 0) {
+                    scheduledAtById[req.id] = clock.nowMs + repeatMs
+                    updateTaskInfo(
+                        id = req.id,
+                        state = TaskState.ENQUEUED,
+                        output = result.outputData,
+                        resetAttemptCount = true,
+                        clearProgress = true,
+                    )
+                    pendingQueue.add(req)
+                } else {
+                    updateTaskInfo(
+                        id = req.id,
+                        state = TaskState.SUCCEEDED,
+                        output = result.outputData,
+                    )
+                }
+            }
+
+            is TaskResult.Failure -> {
+                if (repeatMs != null && repeatMs > 0) {
+                    scheduledAtById[req.id] = clock.nowMs + repeatMs
+                    updateTaskInfo(
+                        id = req.id,
+                        state = TaskState.ENQUEUED,
+                        output = result.outputData,
+                        resetAttemptCount = true,
+                        clearProgress = true,
+                    )
+                    pendingQueue.add(req)
+                } else {
+                    updateTaskInfo(
+                        id = req.id,
+                        state = TaskState.FAILED,
+                        output = result.outputData,
+                    )
+                }
+            }
+
+            TaskResult.Retry -> {
+                val attempt = taskInfos.value[req.id]?.runAttemptCount ?: 1
+                if (attempt > req.maxRetries) {
+                    if (repeatMs != null && repeatMs > 0) {
+                        scheduledAtById[req.id] = clock.nowMs + repeatMs
+                        updateTaskInfo(
+                            id = req.id,
+                            state = TaskState.ENQUEUED,
+                            output = taskDataOf("error" to "Max retries (${req.maxRetries}) exhausted for interval"),
+                            resetAttemptCount = true,
+                            clearProgress = true,
+                        )
+                        pendingQueue.add(req)
+                    } else {
+                        updateTaskInfo(
+                            id = req.id,
+                            state = TaskState.FAILED,
+                            output = taskDataOf("error" to "Max retries (${req.maxRetries}) exhausted"),
+                        )
+                    }
+                } else {
+                    val delayMs =
+                        req.backoffPolicy.calculateDelay(
+                            initialDelayMs = req.backoffDelay.inWholeMilliseconds,
+                            attempt = attempt,
+                        )
+                    scheduledAtById[req.id] = clock.nowMs + delayMs
+                    updateTaskInfo(
+                        id = req.id,
+                        state = TaskState.RETRYING,
+                        clearProgress = true,
+                    )
+                    pendingQueue.add(req)
+                }
+            }
+        }
+    }
+
+    private fun updateProgress(
+        id: String,
+        progress: TaskData,
+    ) {
+        val current = taskInfos.value[id] ?: return
+        taskInfos.value += (id to current.copy(progress = progress))
     }
 
     /**
@@ -247,16 +651,27 @@ public class TestChronos(
         id: String,
         state: TaskState,
         output: TaskData = taskDataOf(),
+        resetAttemptCount: Boolean = false,
+        clearProgress: Boolean = false,
     ) {
         val current = taskInfos.value[id]
-        val attempt = (current?.runAttemptCount ?: 0) + (if (state == TaskState.RUNNING) 1 else 0)
+        val attempt =
+            if (resetAttemptCount) {
+                0
+            } else {
+                (current?.runAttemptCount ?: 0) + (if (state == TaskState.RUNNING) 1 else 0)
+            }
         val newInfo =
             TaskInfo(
                 id = id,
                 state = state,
                 outputData = output,
-                progress = current?.progress ?: taskDataOf(),
+                progress = if (clearProgress) taskDataOf() else current?.progress ?: taskDataOf(),
                 runAttemptCount = attempt,
+                tags = taskTags[id] ?: current?.tags ?: emptySet(),
+                workerClassName = requestsById[id]?.workerClassName ?: current?.workerClassName ?: "",
+                uniqueName = taskNames[id] ?: current?.uniqueName,
+                scheduledAt = scheduledAtById[id] ?: current?.scheduledAt ?: 0L,
             )
         taskInfos.value += (id to newInfo)
     }

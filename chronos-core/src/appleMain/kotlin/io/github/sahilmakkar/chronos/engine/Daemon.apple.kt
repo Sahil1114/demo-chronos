@@ -54,4 +54,8 @@ internal actual class Daemon actual constructor(
         dueTimeLoop.stop()
         requireScheduler().cancelWake()
     }
+
+    actual fun triggerWake() {
+        dueTimeLoop.triggerWake()
+    }
 }

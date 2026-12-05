@@ -38,7 +38,10 @@ public enum class BackoffPolicy {
 
     ;
 
-    internal fun calculateDelay(
+    /**
+     * Calculates the retry backoff delay in milliseconds for [attempt] (`>= 1`).
+     */
+    public fun calculateDelay(
         initialDelayMs: Long,
         attempt: Int,
     ): Long {

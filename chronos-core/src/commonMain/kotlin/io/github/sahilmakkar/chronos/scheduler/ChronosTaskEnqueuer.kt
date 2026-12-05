@@ -7,7 +7,9 @@ import io.github.sahilmakkar.chronos.storage.TaskDependencyEntity
 import io.github.sahilmakkar.chronos.storage.TaskEntity
 import io.github.sahilmakkar.chronos.storage.TaskTagEntity
 import io.github.sahilmakkar.chronos.storage.mapper.toEntity
+import io.github.sahilmakkar.chronos.task.DagValidator
 import io.github.sahilmakkar.chronos.task.TaskChain
+import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.TaskState
 import io.github.sahilmakkar.chronos.task.policy.DependentTaskPolicy
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
@@ -16,6 +18,8 @@ import io.github.sahilmakkar.chronos.task.request.PeriodicTaskRequest
 import io.github.sahilmakkar.chronos.task.request.TaskRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 
 /**
@@ -35,6 +39,7 @@ internal class ChronosTaskEnqueuer(
     private val onEnqueued: ((TaskRequest) -> Unit)? = null,
     private val wakeScheduler: WakeScheduler? = null,
 ) : TaskEnqueuer {
+    private val enqueueMutex = Mutex()
     /**
      * Enqueues a named one-time task applying the specified [policy].
      *
@@ -56,41 +61,61 @@ internal class ChronosTaskEnqueuer(
         request: OneTimeTaskRequest,
     ) {
         coroutineScope.launch {
-            val dao = db.taskDao()
-            val active = dao.getActiveTasksByName(name = name, states = ACTIVE_STATES)
+            var shouldRun = false
+            enqueueMutex.withLock {
+                val dao = db.taskDao()
+                val active = dao.getActiveTasksByName(name = name, states = ACTIVE_STATES)
 
-            when (policy) {
-                ExistingTaskPolicy.KEEP -> {
-                    if (active.isNotEmpty()) return@launch // something is alive: drop the request
-                }
-
-                ExistingTaskPolicy.REPLACE -> {
-                    active.forEach { dao.cancelTaskIfActive(id = it.id) }
-                }
-
-                ExistingTaskPolicy.APPEND -> {
-                    val leaf = dao.getLeafByName(name = name)
-                    if (leaf != null) {
-                        insertWithDependency(
-                            request = request,
-                            uniqueName = name,
-                            parentId = leaf.id,
-                        )
-                        onEnqueued?.invoke(request)
-                        coordinator.sweepChainRecovery()
-                        wakeScheduler?.scheduleNextWake()
-                        coordinator.runPendingTasks()
-                        return@launch
+                when (policy) {
+                    ExistingTaskPolicy.KEEP -> {
+                        if (active.isNotEmpty()) return@withLock
                     }
-                    // nothing under this name: fall through and start a new one
-                }
-            }
 
-            dao.detachName(name = name) // KEEP (nothing active) and REPLACE both start a new generation
-            insertUnique(request = request, name = name)
-            onEnqueued?.invoke(request)
-            wakeScheduler?.scheduleNextWake()
-            coordinator.runPendingTasks()
+                    ExistingTaskPolicy.REPLACE -> {
+                        active.forEach { dao.cancelTaskIfActive(id = it.id) }
+                    }
+
+                    ExistingTaskPolicy.APPEND -> {
+                        val leaves = dao.getLeavesByName(name = name)
+                        if (leaves.isNotEmpty()) {
+                            val existingDeps = dao.getAllDependencies()
+                            val candidateEdges =
+                                existingDeps.map { it.parentTaskId to it.childTaskId } +
+                                    leaves.map { leaf -> leaf.id to request.id }
+                            val candidateNodes =
+                                buildSet {
+                                    leaves.forEach { add(it.id) }
+                                    add(request.id)
+                                    existingDeps.forEach {
+                                        add(it.parentTaskId)
+                                        add(it.childTaskId)
+                                    }
+                                }
+                            DagValidator.validateAcyclic(nodes = candidateNodes, edges = candidateEdges)
+
+                            insertWithDependencies(
+                                request = request,
+                                uniqueName = name,
+                                parentIds = leaves.map { it.id },
+                            )
+                            onEnqueued?.invoke(request)
+                            coordinator.sweepChainRecovery()
+                            wakeScheduler?.scheduleNextWake()
+                            shouldRun = true
+                            return@withLock
+                        }
+                    }
+                }
+
+                dao.detachName(name = name)
+                insertUnique(request = request, name = name)
+                onEnqueued?.invoke(request)
+                wakeScheduler?.scheduleNextWake()
+                shouldRun = true
+            }
+            if (shouldRun) {
+                coordinator.runPendingTasks()
+            }
         }
     }
 
@@ -113,28 +138,34 @@ internal class ChronosTaskEnqueuer(
             "APPEND policy is not supported for periodic work."
         }
         coroutineScope.launch {
-            val dao = db.taskDao()
-            val active = dao.getActiveTasksByName(name = name, states = ACTIVE_STATES)
+            var shouldRun = false
+            enqueueMutex.withLock {
+                val dao = db.taskDao()
+                val active = dao.getActiveTasksByName(name = name, states = ACTIVE_STATES)
 
-            when (policy) {
-                ExistingTaskPolicy.KEEP -> {
-                    if (active.isNotEmpty()) return@launch // already scheduled: drop the request
+                when (policy) {
+                    ExistingTaskPolicy.KEEP -> {
+                        if (active.isNotEmpty()) return@withLock
+                    }
+
+                    ExistingTaskPolicy.REPLACE -> {
+                        active.forEach { dao.cancelTaskIfActive(id = it.id) }
+                    }
+
+                    ExistingTaskPolicy.APPEND -> {
+                        error("APPEND is rejected by require() above")
+                    }
                 }
 
-                ExistingTaskPolicy.REPLACE -> {
-                    active.forEach { dao.cancelTaskIfActive(id = it.id) }
-                }
-
-                ExistingTaskPolicy.APPEND -> {
-                    error("APPEND is rejected by require() above")
-                }
+                dao.detachName(name = name)
+                insertUnique(request = request, name = name)
+                onEnqueued?.invoke(request)
+                wakeScheduler?.scheduleNextWake()
+                shouldRun = true
             }
-
-            dao.detachName(name = name)
-            insertUnique(request = request, name = name)
-            onEnqueued?.invoke(request)
-            wakeScheduler?.scheduleNextWake()
-            coordinator.runPendingTasks()
+            if (shouldRun) {
+                coordinator.runPendingTasks()
+            }
         }
     }
 
@@ -147,31 +178,40 @@ internal class ChronosTaskEnqueuer(
      */
     override fun enqueue(chain: TaskChain) {
         if (chain.requests.isEmpty()) return
+        enqueue(graph = chain.toTaskGraph())
+    }
+
+    /**
+     * Enqueues a validated [TaskGraph] DAG within a single atomic database transaction.
+     *
+     * Tasks are ordered topologically, and all tasks, tags, and dependency edges are persisted
+     * simultaneously before waking the scheduler and coordinator.
+     *
+     * @param graph The directed acyclic graph of task requests and dependency edges.
+     */
+    override fun enqueue(graph: TaskGraph) {
+        if (graph.isEmpty()) return
         coroutineScope.launch {
             val nowMs = clock.now().toEpochMilliseconds()
-            val tasks = mutableListOf<TaskEntity>()
-            val tags = mutableListOf<TaskTagEntity>()
-            val dependencies = mutableListOf<TaskDependencyEntity>()
-
-            chain.requests.forEachIndexed { i, req ->
-                tasks.add(
-                    req.toEntity(
-                        scheduledAt = nowMs + req.initialDelay.inWholeMilliseconds,
-                    ),
-                )
-                tags.addAll(req.tags.map { TaskTagEntity(taskId = req.id, tag = it) })
-                if (i > 0) {
-                    dependencies.add(
-                        TaskDependencyEntity(
-                            parentTaskId = chain.requests[i - 1].id,
-                            childTaskId = req.id,
-                            chainFailurePolicy = chain.failurePolicies[i - 1],
-                        ),
+            val orderedTasks = graph.topologicalOrder()
+            val tasks =
+                orderedTasks.map { req ->
+                    req.toEntity(scheduledAt = nowMs + req.initialDelay.inWholeMilliseconds)
+                }
+            val tags =
+                orderedTasks.flatMap { req ->
+                    req.tags.map { tag -> TaskTagEntity(taskId = req.id, tag = tag) }
+                }
+            val dependencies =
+                graph.edges.map { edge ->
+                    TaskDependencyEntity(
+                        parentTaskId = edge.parentTaskId,
+                        childTaskId = edge.childTaskId,
+                        chainFailurePolicy = edge.failurePolicy,
                     )
                 }
-            }
             db.taskDao().insertChain(tasks = tasks, tags = tags, dependencies = dependencies)
-            chain.requests.forEach { onEnqueued?.invoke(it) }
+            orderedTasks.forEach { onEnqueued?.invoke(it) }
             wakeScheduler?.scheduleNextWake()
             coordinator.runPendingTasks()
         }
@@ -181,7 +221,7 @@ internal class ChronosTaskEnqueuer(
         request: TaskRequest,
         name: String,
     ) {
-        db.taskDao().insertTask(
+        db.taskDao().insertTaskWithTags(
             task =
                 request.toEntity(
                     scheduledAt =
@@ -190,16 +230,14 @@ internal class ChronosTaskEnqueuer(
                             .toEpochMilliseconds() + request.initialDelay.inWholeMilliseconds,
                     uniqueName = name,
                 ),
+            tags = request.tags.map { TaskTagEntity(taskId = request.id, tag = it) },
         )
-        db
-            .taskDao()
-            .insertTags(tags = request.tags.map { TaskTagEntity(taskId = request.id, tag = it) })
     }
 
-    private suspend fun insertWithDependency(
+    private suspend fun insertWithDependencies(
         request: TaskRequest,
         uniqueName: String,
-        parentId: String,
+        parentIds: List<String>,
     ) {
         val task =
             request.toEntity(
@@ -209,14 +247,16 @@ internal class ChronosTaskEnqueuer(
 
         val tags = request.tags.map { TaskTagEntity(taskId = request.id, tag = it) }
 
-        val dependency =
-            TaskDependencyEntity(
-                parentTaskId = parentId,
-                childTaskId = request.id,
-                chainFailurePolicy = DependentTaskPolicy.STOP_ON_FAILURE,
-            )
+        val dependencies =
+            parentIds.map { parentId ->
+                TaskDependencyEntity(
+                    parentTaskId = parentId,
+                    childTaskId = request.id,
+                    chainFailurePolicy = DependentTaskPolicy.STOP_ON_FAILURE,
+                )
+            }
 
-        db.taskDao().insertChain(tasks = listOf(task), tags = tags, dependencies = listOf(dependency))
+        db.taskDao().insertChain(tasks = listOf(task), tags = tags, dependencies = dependencies)
     }
 
     private companion object {

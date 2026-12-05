@@ -126,4 +126,32 @@ class TaskDataJsonTest {
         assertEquals(null, restored.getString("nestedObject"))
         assertEquals(null, restored.getString("nestedArray"))
     }
+
+    @Test
+    fun testPrimitiveListsAndDslBuilders() {
+        val original =
+            io.github.sahilmakkar.chronos.task.request.buildTaskData {
+                put("title", "batch")
+                putStringList("ids", listOf("a", "b", "c"))
+                putIntList("counts", listOf(1, 2, 3))
+                putLongList("timestamps", listOf(100L, 200L))
+                putDoubleList("scores", listOf(1.5, 2.5))
+                putBooleanList("flags", listOf(true, false))
+            }
+
+        val json = original.toJson()
+        val restored = TaskData.fromJson(json)
+
+        assertEquals("batch", restored.getString("title"))
+        assertEquals(listOf("a", "b", "c"), restored.getStringList("ids"))
+        assertEquals(listOf(1, 2, 3), restored.getIntList("counts"))
+        assertEquals(listOf(100L, 200L), restored.getLongList("timestamps"))
+        assertEquals(listOf(1.5, 2.5), restored.getDoubleList("scores"))
+        assertEquals(listOf(true, false), restored.getBooleanList("flags"))
+
+        val merged = original.mergeWith(taskDataOf("title" to "override", "extra" to 7))
+        assertEquals("override", merged.getString("title"))
+        assertEquals(7, merged.getInt("extra", 0))
+        assertEquals(listOf("a", "b", "c"), merged.getStringList("ids"))
+    }
 }

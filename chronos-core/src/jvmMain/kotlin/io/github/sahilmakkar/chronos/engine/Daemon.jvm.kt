@@ -27,4 +27,8 @@ internal actual class Daemon actual constructor(
     actual fun stop() {
         dueTimeLoop.stop()
     }
+
+    actual fun triggerWake() {
+        dueTimeLoop.triggerWake()
+    }
 }

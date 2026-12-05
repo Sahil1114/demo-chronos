@@ -9,3 +9,8 @@ import io.github.sahilmakkar.chronos.worker.TaskWorker
 class SampleAdditionalWorker(inputData: TaskData) : TaskWorker(inputData = inputData) {
     override suspend fun doWork(): TaskResult = TaskResult.Success()
 }
+
+@RegisterWorker
+class SampleZeroArgWorker : TaskWorker() {
+    override suspend fun doWork(): TaskResult = TaskResult.Success()
+}

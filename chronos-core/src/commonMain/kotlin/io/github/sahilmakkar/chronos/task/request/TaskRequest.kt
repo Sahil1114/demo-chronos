@@ -3,6 +3,7 @@ package io.github.sahilmakkar.chronos.task.request
 import io.github.sahilmakkar.chronos.task.constraints.EnvironmentConstraints
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.policy.BackoffPolicy
+import io.github.sahilmakkar.chronos.task.policy.InputMerger
 import kotlin.time.Duration
 
 /**
@@ -33,6 +34,7 @@ import kotlin.time.Duration
  * @property tags Arbitrary string tags attached to the task for group querying and bulk cancellation.
  * @property isPeriodic Indicates whether this task recurs periodically or runs only once.
  * @property repeatInterval Interval duration between recurring runs for periodic tasks, or null for one-time tasks.
+ * @property inputMerger Strategy used to combine upstream parent outputs with this task's input data.
  *
  * @see OneTimeTaskRequest
  * @see PeriodicTaskRequest
@@ -51,4 +53,5 @@ public sealed class TaskRequest {
     public abstract val tags: Set<String>
     public abstract val isPeriodic: Boolean
     public abstract val repeatInterval: Duration?
+    public abstract val inputMerger: InputMerger
 }

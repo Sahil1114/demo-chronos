@@ -4,6 +4,7 @@ import io.github.sahilmakkar.chronos.port.ConstraintVerifier
 import io.github.sahilmakkar.chronos.port.TaskExecutor
 import io.github.sahilmakkar.chronos.scheduler.WakeScheduler
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
+import io.github.sahilmakkar.chronos.storage.TaskDependencyEntity
 import io.github.sahilmakkar.chronos.storage.TaskEntity
 import io.github.sahilmakkar.chronos.task.TaskResult
 import io.github.sahilmakkar.chronos.task.TaskState
@@ -12,6 +13,7 @@ import io.github.sahilmakkar.chronos.task.model.fromJson
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.model.toJson
 import io.github.sahilmakkar.chronos.task.policy.DependentTaskPolicy
+import io.github.sahilmakkar.chronos.task.policy.InputMerger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -59,42 +61,67 @@ internal class TaskCoordinator(
      * Invoked during startup and process recovery to recover tasks abandoned by abrupt app termination.
      */
     suspend fun sweepOrphans() {
-        db.taskDao().getTasksByState(state = TaskState.RUNNING).forEach {
-            db.taskDao().updateTaskState(id = it.id, state = TaskState.ENQUEUED)
-        }
+        db.taskDao().resetRunningTasksToEnqueued()
     }
 
     /**
-     * Re-evaluates dependency edges across all chains to unblock eligible children or propagate failures.
+     * Re-evaluates dependency edges across stored DAGs to propagate terminal failures and
+     * cancellations across multi-hop paths and unblock ready zero-delay children.
      */
     suspend fun sweepChainRecovery() {
-        db.taskDao().getAllDependencies().forEach { dep ->
-            val parent = db.taskDao().getTask(id = dep.parentTaskId) ?: return@forEach
-            val child = db.taskDao().getTask(id = dep.childTaskId) ?: return@forEach
-            when {
-                parent.state == TaskState.SUCCEEDED && child.state == TaskState.ENQUEUED -> {
-                    db.taskDao().updateScheduledAt(
-                        id = child.id,
-                        scheduledAt = clock.now().toEpochMilliseconds(),
-                    )
-                }
+        val dao = db.taskDao()
+        val allDeps = dao.getAllDependencies()
+        if (allDeps.isEmpty()) return
 
-                parent.state == TaskState.FAILED && child.state == TaskState.ENQUEUED -> {
-                    if (dep.chainFailurePolicy == DependentTaskPolicy.STOP_ON_FAILURE) {
-                        db.taskDao().updateTaskState(id = child.id, state = TaskState.FAILED)
-                    } else {
-                        db.taskDao().updateScheduledAt(
-                            id = child.id,
-                            scheduledAt = clock.now().toEpochMilliseconds(),
-                        )
+        val depsByChild = allDeps.groupBy { it.childTaskId }
+        val nowMs = clock.now().toEpochMilliseconds()
+
+        do {
+            var changed = false
+            for ((childId, deps) in depsByChild) {
+                val child = dao.getTask(id = childId) ?: continue
+                if (child.state in TERMINAL_STATES) continue
+
+                val parents = deps.mapNotNull { dep -> dao.getTask(id = dep.parentTaskId)?.let { dep to it } }
+                if (parents.size < deps.size) continue
+
+                val hasCancelledParent = parents.any { (_, parent) -> parent.state == TaskState.CANCELLED }
+                if (hasCancelledParent) {
+                    if (child.state == TaskState.ENQUEUED || child.state == TaskState.RETRYING) {
+                        dao.updateTaskState(id = child.id, state = TaskState.CANCELLED)
+                        changed = true
                     }
+                    continue
                 }
 
-                parent.state == TaskState.CANCELLED && (child.state == TaskState.ENQUEUED || child.state == TaskState.RETRYING) -> {
-                    db.taskDao().updateTaskState(id = child.id, state = TaskState.CANCELLED)
+                val hasBlockingFailure =
+                    parents.any { (dep, parent) ->
+                        parent.state == TaskState.FAILED &&
+                            dep.chainFailurePolicy == DependentTaskPolicy.STOP_ON_FAILURE
+                    }
+                if (hasBlockingFailure) {
+                    if (child.state == TaskState.ENQUEUED) {
+                        dao.updateTaskState(id = child.id, state = TaskState.FAILED)
+                        changed = true
+                    }
+                    continue
+                }
+
+                val allParentsDone =
+                    parents.all { (dep, parent) ->
+                        parent.state == TaskState.SUCCEEDED ||
+                            (parent.state == TaskState.FAILED && dep.chainFailurePolicy == DependentTaskPolicy.CONTINUE_ON_FAILURE)
+                    }
+                if (allParentsDone &&
+                    child.state == TaskState.ENQUEUED &&
+                    child.initialDelayMs == 0L &&
+                    child.scheduledAt > nowMs
+                ) {
+                    dao.updateScheduledAt(id = child.id, scheduledAt = nowMs)
+                    changed = true
                 }
             }
-        }
+        } while (changed)
     }
 
     /**
@@ -104,20 +131,38 @@ internal class TaskCoordinator(
      */
     suspend fun runPendingTasks(): Int {
         var totalExecuted = 0
+        val dao = db.taskDao()
         while (true) {
             currentCoroutineContext().ensureActive()
             val nowMs = clock.now().toEpochMilliseconds()
-            val pending =
-                db.taskDao().getTasksByState(state = TaskState.ENQUEUED) +
-                    db.taskDao().getTasksByState(state = TaskState.RETRYING)
+            val dueTasks = dao.getDueTasks(states = DUE_STATES, nowMs = nowMs)
+            if (dueTasks.isEmpty()) {
+                break
+            }
 
+            val activeDeps = dao.getActiveChildDependencies(activeStates = DUE_STATES)
+            val depsByChild = activeDeps.groupBy { it.childTaskId }
+            val parentIds =
+                dueTasks
+                    .flatMap { entity -> depsByChild[entity.id].orEmpty().map { it.parentTaskId } }
+                    .distinct()
+            val parentsById =
+                if (parentIds.isEmpty()) {
+                    emptyMap()
+                } else {
+                    dao.getTasksByIds(ids = parentIds).associateBy { it.id }
+                }
+
+            val passVerifier = constraintProvider.newPassVerifier()
             val eligible =
-                pending
-                    .filter { entity ->
-                        entity.scheduledAt <= nowMs &&
-                            resolveDependencies(entity = entity) &&
-                            constraintProvider.isSatisfied(entity = entity)
-                    }.sortedBy { it.scheduledAt }
+                dueTasks.filter { entity ->
+                    resolveDependencies(
+                        entity = entity,
+                        deps = depsByChild[entity.id].orEmpty(),
+                        parentsById = parentsById,
+                    ) &&
+                        passVerifier.isSatisfied(entity = entity)
+                }
 
             if (eligible.isEmpty()) {
                 break
@@ -130,10 +175,10 @@ internal class TaskCoordinator(
                     launch {
                         semaphore.withPermit {
                             val claimed =
-                                db.taskDao().tryClaimDueTask(
+                                dao.tryClaimDueTask(
                                     id = entity.id,
                                     running = TaskState.RUNNING,
-                                    claimable = listOf(TaskState.ENQUEUED, TaskState.RETRYING),
+                                    claimable = DUE_STATES,
                                     nowMs = nowMs,
                                 )
 
@@ -144,9 +189,6 @@ internal class TaskCoordinator(
                             }
 
                             val attemptCount = entity.runAttemptCount + 1
-
-                            db.taskDao().updateRunAttemptCount(id = entity.id, count = attemptCount)
-
                             val runningEntity =
                                 entity.copy(
                                     state = TaskState.RUNNING,
@@ -154,7 +196,7 @@ internal class TaskCoordinator(
                                 )
 
                             try {
-                                val inputData = TaskData.fromJson(json = runningEntity.inputDataJson)
+                                val inputData = resolveInputData(entity = runningEntity)
 
                                 val result =
                                     taskExecutor.execute(
@@ -165,9 +207,9 @@ internal class TaskCoordinator(
                                 handleResult(entity = runningEntity, result = result)
                             } catch (e: CancellationException) {
                                 withContext(NonCancellable) {
-                                    val current = db.taskDao().getTask(id = runningEntity.id)
+                                    val current = dao.getTask(id = runningEntity.id)
                                     if (current != null && current.state != TaskState.CANCELLED) {
-                                        db.taskDao().updateTaskState(
+                                        dao.updateTaskState(
                                             id = runningEntity.id,
                                             state = TaskState.ENQUEUED,
                                         )
@@ -194,6 +236,9 @@ internal class TaskCoordinator(
                 break
             }
         }
+        if (totalExecuted > 0) {
+            wakeScheduler?.scheduleNextWake()
+        }
         return totalExecuted
     }
 
@@ -204,7 +249,8 @@ internal class TaskCoordinator(
         entity: TaskEntity,
         result: TaskResult,
     ) {
-        val current = db.taskDao().getTask(id = entity.id)
+        val dao = db.taskDao()
+        val current = dao.getTask(id = entity.id)
         if (current?.state == TaskState.CANCELLED) {
             sweepChainRecovery()
             return
@@ -213,18 +259,15 @@ internal class TaskCoordinator(
         when (result) {
             is TaskResult.Success -> {
                 if (entity.repeatIntervalMs != null && entity.repeatIntervalMs > 0) {
-                    db.taskDao().updateRunAttemptCount(id = entity.id, count = 0)
-                    db.taskDao().updateScheduledAt(
-                        id = entity.id,
-                        scheduledAt = clock.now().toEpochMilliseconds() + entity.repeatIntervalMs,
-                    )
-                    db.taskDao().updateTaskStateAndOutput(
+                    dao.rescheduleTask(
                         id = entity.id,
                         state = TaskState.ENQUEUED,
+                        scheduledAt = clock.now().toEpochMilliseconds() + entity.repeatIntervalMs,
+                        runAttemptCount = 0,
                         outputJson = result.outputData.toJson(),
                     )
                 } else {
-                    db.taskDao().updateTaskStateAndOutput(
+                    dao.updateTaskStateAndOutput(
                         id = entity.id,
                         state = TaskState.SUCCEEDED,
                         outputJson = result.outputData.toJson(),
@@ -235,18 +278,15 @@ internal class TaskCoordinator(
 
             is TaskResult.Failure -> {
                 if (entity.repeatIntervalMs != null && entity.repeatIntervalMs > 0) {
-                    db.taskDao().updateRunAttemptCount(id = entity.id, count = 0)
-                    db.taskDao().updateScheduledAt(
-                        id = entity.id,
-                        scheduledAt = clock.now().toEpochMilliseconds() + entity.repeatIntervalMs,
-                    )
-                    db.taskDao().updateTaskStateAndOutput(
+                    dao.rescheduleTask(
                         id = entity.id,
                         state = TaskState.ENQUEUED,
+                        scheduledAt = clock.now().toEpochMilliseconds() + entity.repeatIntervalMs,
+                        runAttemptCount = 0,
                         outputJson = result.outputData.toJson(),
                     )
                 } else {
-                    db.taskDao().updateTaskStateAndOutput(
+                    dao.updateTaskStateAndOutput(
                         id = entity.id,
                         state = TaskState.FAILED,
                         outputJson = result.outputData.toJson(),
@@ -259,21 +299,15 @@ internal class TaskCoordinator(
                 val attempt = entity.runAttemptCount
                 if (attempt > entity.maxRetries) {
                     if (entity.repeatIntervalMs != null && entity.repeatIntervalMs > 0) {
-                        db.taskDao().updateRunAttemptCount(id = entity.id, count = 0)
-                        db.taskDao().updateScheduledAt(
-                            id = entity.id,
-                            scheduledAt =
-                                clock
-                                    .now()
-                                    .toEpochMilliseconds() + entity.repeatIntervalMs,
-                        )
-                        db.taskDao().updateTaskStateAndOutput(
+                        dao.rescheduleTask(
                             id = entity.id,
                             state = TaskState.ENQUEUED,
+                            scheduledAt = clock.now().toEpochMilliseconds() + entity.repeatIntervalMs,
+                            runAttemptCount = 0,
                             outputJson = taskDataOf("error" to "Max retries (${entity.maxRetries}) exhausted for interval").toJson(),
                         )
                     } else {
-                        db.taskDao().updateTaskStateAndOutput(
+                        dao.updateTaskStateAndOutput(
                             id = entity.id,
                             state = TaskState.FAILED,
                             outputJson = taskDataOf("error" to "Max retries (${entity.maxRetries}) exhausted").toJson(),
@@ -281,35 +315,34 @@ internal class TaskCoordinator(
                     }
                     sweepChainRecovery()
                 } else {
-                    db.taskDao().updateScheduledAt(
+                    dao.scheduleRetry(
                         id = entity.id,
+                        state = TaskState.RETRYING,
                         scheduledAt =
-                            clock
-                                .now()
-                                .toEpochMilliseconds() +
+                            clock.now().toEpochMilliseconds() +
                                 computeBackoffDelay(
                                     entity = entity,
                                     attempt = attempt,
                                 ),
                     )
-                    db.taskDao().updateTaskState(id = entity.id, state = TaskState.RETRYING)
                 }
             }
         }
-        wakeScheduler?.scheduleNextWake()
     }
 
     /**
      * Evaluates parent task states for a child task in a chain, returning true if all parents succeeded or continued.
      */
-    private suspend fun resolveDependencies(entity: TaskEntity): Boolean {
-        val deps = db.taskDao().getDependenciesForChild(childTaskId = entity.id)
+    private suspend fun resolveDependencies(
+        entity: TaskEntity,
+        deps: List<TaskDependencyEntity>,
+        parentsById: Map<String, TaskEntity>,
+    ): Boolean {
+        if (deps.isEmpty()) return true
         for ((parentTaskId, _, chainFailurePolicy) in deps) {
-            val parent = db.taskDao().getTask(id = parentTaskId) ?: return false
+            val parent = parentsById[parentTaskId] ?: return false
             when (parent.state) {
-                TaskState.SUCCEEDED -> {
-                    continue
-                }
+                TaskState.SUCCEEDED -> continue
 
                 TaskState.FAILED -> {
                     if (chainFailurePolicy == DependentTaskPolicy.STOP_ON_FAILURE) {
@@ -325,12 +358,42 @@ internal class TaskCoordinator(
                     return false
                 }
 
-                else -> {
-                    return false
-                }
+                else -> return false
             }
         }
         return true
+    }
+
+    /**
+     * Resolves the effective [TaskData] delivered to [entity] by merging outputs from
+     * [TaskState.SUCCEEDED] upstream parents using [entity]'s configured [InputMerger] and
+     * overlaying [entity]'s own static input parameters on top.
+     */
+    private suspend fun resolveInputData(entity: TaskEntity): TaskData {
+        val ownInput = TaskData.fromJson(json = entity.inputDataJson)
+        val deps =
+            db.taskDao()
+                .getDependenciesForChild(childTaskId = entity.id)
+                .sortedBy { it.parentTaskId }
+        if (deps.isEmpty()) return ownInput
+
+        val parentsById =
+            db.taskDao()
+                .getTasksByIds(ids = deps.map { it.parentTaskId })
+                .associateBy { it.id }
+        val parentOutputs =
+            deps.mapNotNull { dep ->
+                val parent = parentsById[dep.parentTaskId]
+                if (parent != null && parent.state == TaskState.SUCCEEDED) {
+                    TaskData.fromJson(json = parent.outputDataJson)
+                } else {
+                    null
+                }
+            }
+        if (parentOutputs.isEmpty()) return ownInput
+
+        val mergedParents = InputMerger.fromId(id = entity.inputMergerId).merge(inputs = parentOutputs)
+        return mergedParents.mergeWith(other = ownInput)
     }
 
     /**
@@ -344,4 +407,9 @@ internal class TaskCoordinator(
             initialDelayMs = entity.backoffDelayMs,
             attempt = attempt,
         )
+
+    private companion object {
+        val DUE_STATES = listOf(TaskState.ENQUEUED, TaskState.RETRYING)
+        val TERMINAL_STATES = setOf(TaskState.SUCCEEDED, TaskState.FAILED, TaskState.CANCELLED)
+    }
 }

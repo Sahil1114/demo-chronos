@@ -10,7 +10,7 @@ import io.github.sahilmakkar.chronos.storage.TaskEntity
  * network managers, battery monitors, and storage metrics to ensure tasks only run when all
  * specified execution prerequisites are met.
  */
-internal interface ConstraintVerifier {
+internal fun interface ConstraintVerifier {
     /**
      * Checks whether all constraints defined on [entity] are currently satisfied.
      *
@@ -28,4 +28,10 @@ internal interface ConstraintVerifier {
      *   `false` if at least one constraint is currently violated.
      */
     suspend fun isSatisfied(entity: TaskEntity): Boolean
+
+    /**
+     * Returns a [ConstraintVerifier] scoped to a single evaluation pass so repeated checks
+     * across multiple tasks in the same pass can memoize platform/hardware queries.
+     */
+    fun newPassVerifier(): ConstraintVerifier = this
 }

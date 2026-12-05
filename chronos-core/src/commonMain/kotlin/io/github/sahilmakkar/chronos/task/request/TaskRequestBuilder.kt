@@ -4,6 +4,7 @@ import io.github.sahilmakkar.chronos.task.constraints.EnvironmentConstraints
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.policy.BackoffPolicy
+import io.github.sahilmakkar.chronos.task.policy.InputMerger
 import io.github.sahilmakkar.chronos.worker.TaskWorker
 import kotlin.reflect.KClass
 import kotlin.time.Duration
@@ -42,6 +43,7 @@ public sealed class TaskRequestBuilder<T : TaskRequest, B : TaskRequestBuilder<T
     protected var backoffDelay: Duration = Duration.parse("30s")
     protected var maxRetries: Int = 3
     protected val tags: MutableSet<String> = mutableSetOf()
+    protected var inputMerger: InputMerger = InputMerger.Overwriting
 
     protected abstract fun self(): B
 
@@ -49,6 +51,12 @@ public sealed class TaskRequestBuilder<T : TaskRequest, B : TaskRequestBuilder<T
      * Sets the key-value input data payload supplied to the worker at runtime.
      */
     public fun setInputData(inputData: TaskData): B = self().also { this.inputData = inputData }
+
+    /**
+     * Sets the [InputMerger] strategy used to combine upstream parent outputs when this task
+     * executes as a downstream node in a DAG or chain.
+     */
+    public fun setInputMerger(inputMerger: InputMerger): B = self().also { this.inputMerger = inputMerger }
 
     /**
      * Sets environmental requirements (network, battery, charging, time window) for executing this task.

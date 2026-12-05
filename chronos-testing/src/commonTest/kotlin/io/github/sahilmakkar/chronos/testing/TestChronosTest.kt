@@ -3,8 +3,10 @@ package io.github.sahilmakkar.chronos.testing
 import io.github.sahilmakkar.chronos.task.TaskResult
 import io.github.sahilmakkar.chronos.task.TaskState
 import io.github.sahilmakkar.chronos.task.model.TaskData
+import io.github.sahilmakkar.chronos.task.policy.BackoffPolicy
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
+import io.github.sahilmakkar.chronos.task.request.PeriodicTaskRequest
 import io.github.sahilmakkar.chronos.worker.TaskWorker
 import io.github.sahilmakkar.chronos.worker.WorkerRegistry
 import kotlinx.coroutines.flow.first
@@ -12,12 +14,32 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 class TestChronosTest {
     private class SampleWorker(
         data: TaskData,
     ) : TaskWorker(data) {
         override suspend fun doWork(): TaskResult = TaskResult.Success()
+    }
+
+    private class ParityWorker(
+        data: TaskData,
+    ) : TaskWorker(data) {
+        override suspend fun doWork(): TaskResult {
+            val step = parityAttempts + 1
+            parityAttempts = step
+            setProgress(io.github.sahilmakkar.chronos.task.model.taskDataOf("pct" to step * 50))
+            parityProgress.add(step * 50)
+            return if (step == 1) TaskResult.Retry else TaskResult.Success()
+        }
+
+        companion object {
+            var parityAttempts = 0
+            val parityProgress = mutableListOf<Int>()
+        }
     }
 
     private val registry =
@@ -102,5 +124,53 @@ class TestChronosTest {
             val info = testChronos.observeTask(req.id).first()
             assertNotNull(info)
             assertEquals(TaskState.SUCCEEDED, info.state)
+        }
+
+    @Test
+    fun testProgressDelayRetryBackoffPeriodicAndExistingPolicyParity() =
+        runTest {
+            ParityWorker.parityAttempts = 0
+            ParityWorker.parityProgress.clear()
+
+            val parityRegistry =
+                WorkerRegistry().apply {
+                    register(ParityWorker::class.qualifiedName!!) { ParityWorker(it) }
+                    register(SampleWorker::class.qualifiedName!!) { SampleWorker(it) }
+                }
+            val clock = FakeClock(nowMs = 10_000L)
+            val testChronos = TestChronos(registry = parityRegistry, clock = clock)
+
+            val delayed =
+                OneTimeTaskRequest
+                    .Builder(ParityWorker::class)
+                    .setInitialDelay(10.seconds)
+                    .setBackoffCriteria(BackoffPolicy.LINEAR, initialDelay = 5.seconds, maxRetries = 2)
+                    .build()
+
+            testChronos.enqueueTask("sync", ExistingTaskPolicy.KEEP, delayed)
+            testChronos.runPendingTasksNow()
+            assertEquals(TaskState.ENQUEUED, testChronos.getTask(delayed.id)?.state)
+
+            // KEEP drops duplicate while active
+            val duplicate = OneTimeTaskRequest.Builder(SampleWorker::class).build()
+            testChronos.enqueueTask("sync", ExistingTaskPolicy.KEEP, duplicate)
+            assertNull(testChronos.getTask(duplicate.id))
+
+            testChronos.advanceTimeByAndRun(10.seconds)
+            assertEquals(TaskState.RETRYING, testChronos.getTask(delayed.id)?.state)
+            assertEquals(listOf(50), ParityWorker.parityProgress)
+
+            testChronos.advanceTimeByAndRun(5.seconds)
+            assertEquals(TaskState.SUCCEEDED, testChronos.getTask(delayed.id)?.state)
+            assertEquals(2, ParityWorker.parityAttempts)
+
+            // Periodic rescheduling
+            val periodic = PeriodicTaskRequest.Builder(SampleWorker::class, repeatInterval = 15.minutes).build()
+            testChronos.enqueuePeriodicTask("heartbeat", ExistingTaskPolicy.REPLACE, periodic)
+            testChronos.runPendingTasksNow()
+            val afterRun = testChronos.getTask(periodic.id)
+            assertEquals(TaskState.ENQUEUED, afterRun?.state)
+            assertEquals(0, afterRun?.runAttemptCount)
+            assertEquals(clock.nowMs + 15.minutes.inWholeMilliseconds, afterRun?.scheduledAt)
         }
 }

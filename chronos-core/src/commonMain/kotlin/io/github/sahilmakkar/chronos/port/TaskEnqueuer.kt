@@ -1,6 +1,7 @@
 package io.github.sahilmakkar.chronos.port
 
 import io.github.sahilmakkar.chronos.task.TaskChain
+import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
 import io.github.sahilmakkar.chronos.task.request.PeriodicTaskRequest
@@ -59,4 +60,11 @@ internal interface TaskEnqueuer {
      * @param chain The task chain containing sequential requests and dependency policies.
      */
     fun enqueue(chain: TaskChain)
+
+    /**
+     * Enqueues a Directed Acyclic Graph (DAG) of tasks in a single atomic database transaction.
+     *
+     * @param graph The validated task DAG containing nodes and dependency edges.
+     */
+    fun enqueue(graph: TaskGraph)
 }

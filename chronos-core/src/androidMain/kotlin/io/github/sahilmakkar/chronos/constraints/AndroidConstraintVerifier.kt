@@ -5,42 +5,72 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.StatFs
+import androidx.annotation.RequiresApi
 import io.github.sahilmakkar.chronos.AndroidNetworkChecker
+import io.github.sahilmakkar.chronos.port.ConstraintVerifier
 import io.github.sahilmakkar.chronos.port.NetworkChecker
 import io.github.sahilmakkar.chronos.storage.TaskEntity
 import kotlin.time.Clock
 
 /**
- * Android implementation of [ConstraintVerifier] evaluating device battery, storage, and network state.
- *
- * Interrogates Android framework system services:
- * - [android.net.ConnectivityManager] via [AndroidNetworkChecker] for active and unmetered network links.
- * - [BatteryManager] and sticky [Intent.ACTION_BATTERY_CHANGED] broadcasts for charging status and capacity.
- * - [StatFs] on the app's internal data directory for available storage (> 100MB).
- *
- * @param context Android application context used to query system managers.
- * @param networkChecker Network connectivity verifier. Defaults to [AndroidNetworkChecker].
- * @param clock Time provider for evaluating time windows. Defaults to [Clock.System].
+ * Android implementation of [ConstraintVerifier] evaluating device battery, storage, idle state, and network state.
  */
 internal class AndroidConstraintVerifier(
     private val context: Context,
-    networkChecker: NetworkChecker = AndroidNetworkChecker(context = context),
+    private val networkChecker: NetworkChecker = AndroidNetworkChecker(context = context),
     clock: Clock = Clock.System,
 ) : BaseConstraintVerifier(networkChecker = networkChecker, clock = clock) {
-    /**
-     * Checks if all constraints defined on [entity] are met on Android.
-     *
-     * @param entity The task record containing constraints to check.
-     * @return `true` if all constraints pass; `false` otherwise.
-     */
-    override suspend fun isSatisfied(entity: TaskEntity): Boolean {
+    override suspend fun isSatisfied(entity: TaskEntity): Boolean = evaluate(entity = entity, cache = null, state = null)
+
+    override fun newPassVerifier(): ConstraintVerifier {
+        val passCache = PassCache(networkChecker = networkChecker)
+        val state = AndroidPassState()
+        return ConstraintVerifier { entity ->
+            evaluate(entity = entity, cache = passCache, state = state)
+        }
+    }
+
+    private inner class AndroidPassState {
+        var charging: Boolean? = null
+        var batteryNotLow: Boolean? = null
+        var storageNotLow: Boolean? = null
+        var deviceIdle: Boolean? = null
+    }
+
+    private fun evaluate(
+        entity: TaskEntity,
+        cache: PassCache?,
+        state: AndroidPassState?,
+    ): Boolean {
         if (!verifyTimeWindow(entity = entity)) return false
-        if (!verifyNetwork(entity = entity)) return false
-        if (entity.requiresCharging && !isCharging()) return false
-        if (entity.requiresBatteryNotLow && !isBatteryNotLow()) return false
-        if (entity.requiresStorageNotLow && !isStorageNotLow()) return false
+        if (!verifyNetwork(entity = entity, cache = cache)) return false
+        if (entity.requiresCharging) {
+            val charging = state?.charging ?: isCharging().also { state?.charging = it }
+            if (!charging) return false
+        }
+        if (entity.requiresBatteryNotLow) {
+            val notLow = state?.batteryNotLow ?: isBatteryNotLow().also { state?.batteryNotLow = it }
+            if (!notLow) return false
+        }
+        if (entity.requiresStorageNotLow) {
+            val storageOk = state?.storageNotLow ?: isStorageNotLow().also { state?.storageNotLow = it }
+            if (!storageOk) return false
+        }
+        if (entity.requiresDeviceIdle) {
+            val idle = state?.deviceIdle ?: isDeviceIdle().also { state?.deviceIdle = it }
+            if (!idle) return false
+        }
         return true
+    }
+
+    private fun isDeviceIdle(): Boolean {
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        if (powerManager.isDeviceIdleMode) {
+            return true
+        }
+        return !powerManager.isInteractive
     }
 
     /**
@@ -93,7 +123,6 @@ internal class AndroidConstraintVerifier(
      * @return `true` if free space exceeds 100MB, or if it cannot be determined; `false` otherwise.
      */
     private fun isStorageNotLow(): Boolean {
-
         val available =
             runCatching {
                 StatFs(context.filesDir.absolutePath).availableBytes

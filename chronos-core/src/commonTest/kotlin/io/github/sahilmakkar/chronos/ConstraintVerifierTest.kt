@@ -9,6 +9,7 @@ import io.github.sahilmakkar.chronos.task.constraints.TimeWindow
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
 import io.github.sahilmakkar.chronos.worker.TaskWorker
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -22,7 +23,7 @@ class ConstraintVerifierTest {
     }
 
     private class TestConstraintVerifier(clock: Clock) : BaseConstraintVerifier(clock = clock) {
-        override fun isSatisfied(entity: TaskEntity): Boolean {
+        override suspend fun isSatisfied(entity: TaskEntity): Boolean {
             return verifyTimeWindow(entity)
         }
     }
@@ -41,7 +42,7 @@ class ConstraintVerifierTest {
     }
 
     @Test
-    fun `inside a same-day window is satisfied`() {
+    fun `inside a same-day window is satisfied`() = runTest {
         val clock = SimpleFakeClock(Instant.parse("2026-11-02T12:00:00Z"))
         val verifier = TestConstraintVerifier(clock)
         val task = createTaskWithWindow(startHour = 9, endHour = 17, timeZone = "UTC")
@@ -50,7 +51,7 @@ class ConstraintVerifierTest {
     }
 
     @Test
-    fun `outside a same-day window is unsatisfied`() {
+    fun `outside a same-day window is unsatisfied`() = runTest {
         val clock = SimpleFakeClock(Instant.parse("2026-11-02T08:00:00Z"))
         val verifier = TestConstraintVerifier(clock)
         val task = createTaskWithWindow(startHour = 9, endHour = 17, timeZone = "UTC")
@@ -59,7 +60,7 @@ class ConstraintVerifierTest {
     }
 
     @Test
-    fun `overnight window at night is satisfied`() {
+    fun `overnight window at night is satisfied`() = runTest {
         val clock = SimpleFakeClock(Instant.parse("2026-11-02T23:00:00Z"))
         val verifier = TestConstraintVerifier(clock)
         val task = createTaskWithWindow(startHour = 22, endHour = 6, timeZone = "UTC")
@@ -68,7 +69,7 @@ class ConstraintVerifierTest {
     }
 
     @Test
-    fun `overnight window at noon is unsatisfied`() {
+    fun `overnight window at noon is unsatisfied`() = runTest {
         val clock = SimpleFakeClock(Instant.parse("2026-11-02T12:00:00Z"))
         val verifier = TestConstraintVerifier(clock)
         val task = createTaskWithWindow(startHour = 22, endHour = 6, timeZone = "UTC")
@@ -77,7 +78,7 @@ class ConstraintVerifierTest {
     }
 
     @Test
-    fun `invalid timezone string falls back to unsatisfied without throwing`() {
+    fun `invalid timezone string falls back to unsatisfied without throwing`() = runTest {
         val clock = SimpleFakeClock(Instant.parse("2026-11-02T12:00:00Z"))
         val verifier = TestConstraintVerifier(clock)
         val task = createTaskWithWindow(startHour = 9, endHour = 17, timeZone = "Invalid/Not_A_Timezone_12345")

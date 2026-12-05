@@ -3,6 +3,7 @@ package io.github.sahilmakkar.chronos.task.request
 import io.github.sahilmakkar.chronos.task.constraints.EnvironmentConstraints
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.policy.BackoffPolicy
+import io.github.sahilmakkar.chronos.task.policy.InputMerger
 import io.github.sahilmakkar.chronos.worker.TaskWorker
 import kotlin.reflect.KClass
 import kotlin.time.Duration
@@ -40,7 +41,8 @@ public class OneTimeTaskRequest internal constructor(
     override val backoffPolicy: BackoffPolicy,
     override val backoffDelay: Duration,
     override val maxRetries: Int,
-    override val tags: Set<String>
+    override val tags: Set<String>,
+    override val inputMerger: InputMerger = InputMerger.Overwriting,
 ) : TaskRequest() {
     override val isPeriodic: Boolean = false
     override val repeatInterval: Duration? = null
@@ -65,7 +67,8 @@ public class OneTimeTaskRequest internal constructor(
             backoffPolicy = backoffPolicy,
             backoffDelay = backoffDelay,
             maxRetries = maxRetries,
-            tags = tags.toSet()
+            tags = tags.toSet(),
+            inputMerger = inputMerger,
         )
     }
 }

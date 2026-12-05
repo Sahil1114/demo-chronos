@@ -29,5 +29,42 @@ public data class TaskInfo(
     public val state: TaskState,
     public val outputData: TaskData,
     public val progress: TaskData,
-    public val runAttemptCount: Int
-)
+    public val runAttemptCount: Int,
+    public val tags: Set<String> = emptySet(),
+    public val workerClassName: String = "",
+    public val uniqueName: String? = null,
+    public val scheduledAt: Long = 0L,
+) {
+    /**
+     * Convenience constructor preserving compatibility with callers supplying only core execution fields.
+     */
+    public constructor(
+        id: String,
+        state: TaskState,
+        outputData: TaskData,
+        progress: TaskData,
+        runAttemptCount: Int,
+    ) : this(
+        id = id,
+        state = state,
+        outputData = outputData,
+        progress = progress,
+        runAttemptCount = runAttemptCount,
+        tags = emptySet(),
+        workerClassName = "",
+        uniqueName = null,
+        scheduledAt = 0L,
+    )
+
+    /**
+     * Returns `true` if the task is in a terminal state ([TaskState.SUCCEEDED], [TaskState.FAILED], or [TaskState.CANCELLED]).
+     */
+    public val isFinished: Boolean
+        get() = state.isFinished
+
+    /**
+     * Convenience accessor returning the `"error"` string from [outputData], if present.
+     */
+    public val errorMessage: String?
+        get() = outputData.getString("error")
+}

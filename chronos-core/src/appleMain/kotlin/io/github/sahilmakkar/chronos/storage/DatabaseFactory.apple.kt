@@ -33,6 +33,7 @@ internal actual fun createRoomDatabase(support: PlatformSupport): ChronosDatabas
     return Room.databaseBuilder<ChronosDatabase>(
         name = dbFile
     ).setDriver(driver = BundledSQLiteDriver())
+        .addMigrations(ChronosDatabase.MIGRATION_1_2, ChronosDatabase.MIGRATION_2_3)
         .setQueryCoroutineContext(context = Dispatchers.IO)
         .build()
 }

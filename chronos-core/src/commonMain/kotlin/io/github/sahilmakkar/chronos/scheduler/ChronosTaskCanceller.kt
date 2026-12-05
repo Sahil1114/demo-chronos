@@ -49,10 +49,24 @@ internal class ChronosTaskCanceller(
     override fun cancelTaskByTag(tag: String) {
         onCancelByTag?.invoke(tag)
         coroutineScope.launch {
+            val visited = mutableSetOf<String>()
             db.taskDao().getTaskIdsByTag(tag = tag).forEach { id ->
                 val updated = db.taskDao().cancelTaskIfActive(id = id)
                 if (updated > 0) {
-                    cancelDownstream(parentId = id)
+                    cancelDownstream(parentId = id, visited = visited)
+                }
+            }
+            wakeScheduler?.scheduleNextWake()
+        }
+    }
+
+    override fun cancelTaskByName(name: String) {
+        coroutineScope.launch {
+            val visited = mutableSetOf<String>()
+            db.taskDao().getTasksByName(name = name).forEach { task ->
+                val updated = db.taskDao().cancelTaskIfActive(id = task.id)
+                if (updated > 0) {
+                    cancelDownstream(parentId = task.id, visited = visited)
                 }
             }
             wakeScheduler?.scheduleNextWake()
@@ -74,13 +88,20 @@ internal class ChronosTaskCanceller(
     }
 
     /**
-     * Recursively cancels all downstream dependent tasks of [parentId].
+     * Recursively cancels all downstream dependent tasks of [parentId], using [visited] to avoid
+     * redundant work on diamond merges or infinite recursion on unexpected cycles.
      */
-    private suspend fun cancelDownstream(parentId: String) {
+    private suspend fun cancelDownstream(
+        parentId: String,
+        visited: MutableSet<String> = mutableSetOf(),
+    ) {
+        if (!visited.add(parentId)) return
         db.taskDao().getDependenciesForParent(parentTaskId = parentId).forEach { dep ->
-            val updated = db.taskDao().cancelTaskIfActive(id = dep.childTaskId)
-            if (updated > 0) {
-                cancelDownstream(parentId = dep.childTaskId)
+            if (dep.childTaskId !in visited) {
+                val updated = db.taskDao().cancelTaskIfActive(id = dep.childTaskId)
+                if (updated > 0) {
+                    cancelDownstream(parentId = dep.childTaskId, visited = visited)
+                }
             }
         }
     }

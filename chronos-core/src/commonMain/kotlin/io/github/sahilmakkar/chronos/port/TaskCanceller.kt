@@ -34,6 +34,11 @@ internal interface TaskCanceller {
     fun cancelTaskByTag(tag: String)
 
     /**
+     * Cancels all active tasks holding the unique [name] and cascades cancellation downstream.
+     */
+    fun cancelTaskByName(name: String)
+
+    /**
      * Cancels all active tasks currently tracked by the Chronos database.
      *
      * Any task in [io.github.sahilmakkar.chronos.task.TaskState.ENQUEUED] or

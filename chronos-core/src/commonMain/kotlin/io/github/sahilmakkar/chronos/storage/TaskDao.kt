@@ -41,6 +41,20 @@ internal interface TaskDao {
     suspend fun insertDependencies(dependencies: List<TaskDependencyEntity>)
 
     /**
+     * Atomically inserts a single task and its associated tags in one transaction.
+     */
+    @Transaction
+    suspend fun insertTaskWithTags(
+        task: TaskEntity,
+        tags: List<TaskTagEntity>,
+    ) {
+        insertTask(task)
+        if (tags.isNotEmpty()) {
+            insertTags(tags)
+        }
+    }
+
+    /**
      * Atomically inserts an entire task chain (tasks, tags, and dependencies) within a single transaction.
      */
     @Transaction
@@ -75,6 +89,45 @@ internal interface TaskDao {
         """,
     )
     suspend fun getTaskByName(name: String): TaskEntity?
+
+    /**
+     * Retrieves all tasks currently in any of [states] whose scheduledAt is at or before [nowMs].
+     */
+    @Query(
+        """
+        SELECT * FROM tasks
+        WHERE state IN (:states)
+          AND scheduledAt <= :nowMs
+        ORDER BY scheduledAt ASC
+        """,
+    )
+    suspend fun getDueTasks(
+        states: List<TaskState>,
+        nowMs: Long,
+    ): List<TaskEntity>
+
+    /**
+     * Resets all stranded RUNNING tasks back to ENQUEUED in a single bulk update.
+     */
+    @Query(
+        """
+        UPDATE tasks
+        SET state = 'ENQUEUED'
+        WHERE state = 'RUNNING'
+        """,
+    )
+    suspend fun resetRunningTasksToEnqueued(): Int
+
+    /**
+     * Retrieves tasks matching any of the provided [ids].
+     */
+    @Query(
+        """
+        SELECT * FROM tasks
+        WHERE id IN (:ids)
+        """,
+    )
+    suspend fun getTasksByIds(ids: List<String>): List<TaskEntity>
 
     /**
      * Retrieves all tasks currently in the given [TaskState].
@@ -222,6 +275,76 @@ internal interface TaskDao {
     )
 
     /**
+     * Atomically updates state, run attempt count, next scheduled time, output payload, and clears progress.
+     */
+    @Query(
+        """
+        UPDATE tasks
+        SET state = :state,
+            runAttemptCount = :runAttemptCount,
+            scheduledAt = :scheduledAt,
+            outputDataJson = :outputJson,
+            progressDataJson = :progressJson
+        WHERE id = :id
+        """,
+    )
+    suspend fun rescheduleTask(
+        id: String,
+        state: TaskState,
+        scheduledAt: Long,
+        runAttemptCount: Int,
+        outputJson: String,
+        progressJson: String = "{}",
+    )
+
+    /**
+     * Atomically updates state and scheduled retry timestamp while clearing transient progress.
+     */
+    @Query(
+        """
+        UPDATE tasks
+        SET state = :state,
+            scheduledAt = :scheduledAt,
+            progressDataJson = :progressJson
+        WHERE id = :id
+        """,
+    )
+    suspend fun scheduleRetry(
+        id: String,
+        state: TaskState,
+        scheduledAt: Long,
+        progressJson: String = "{}",
+    )
+
+    /**
+     * Updates a task's input payload and scheduled execution timestamp atomically.
+     */
+    @Query(
+        """
+        UPDATE tasks
+        SET inputDataJson = :inputJson,
+            scheduledAt = :scheduledAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateTaskInputAndScheduledAt(
+        id: String,
+        inputJson: String,
+        scheduledAt: Long,
+    )
+
+    /**
+     * Deletes all terminal tasks (SUCCEEDED, FAILED, CANCELLED). Cascading foreign keys prune tags and edges.
+     */
+    @Query(
+        """
+        DELETE FROM tasks
+        WHERE state IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
+        """,
+    )
+    suspend fun deleteFinishedTasks(): Int
+
+    /**
      * Deletes a task record from the database.
      */
     @Query(
@@ -283,6 +406,65 @@ internal interface TaskDao {
     suspend fun getDependenciesForChild(childTaskId: String): List<TaskDependencyEntity>
 
     /**
+     * Retrieves all tag entries for a batch of [taskIds].
+     */
+    @Query(
+        """
+        SELECT * FROM task_tags
+        WHERE taskId IN (:taskIds)
+        """,
+    )
+    suspend fun getTagsForTasks(taskIds: List<String>): List<TaskTagEntity>
+
+    /**
+     * Retrieves all dependency records where the child task is still in an active pending state.
+     */
+    @Query(
+        """
+        SELECT d.* FROM task_dependencies d
+        INNER JOIN tasks c ON c.id = d.childTaskId
+        WHERE c.state IN (:activeStates)
+        """,
+    )
+    suspend fun getActiveChildDependencies(activeStates: List<TaskState>): List<TaskDependencyEntity>
+
+    /**
+     * Retrieves all tasks tagged with [tag].
+     */
+    @Query(
+        """
+        SELECT * FROM tasks
+        WHERE id IN (
+            SELECT taskId FROM task_tags
+            WHERE tag = :tag
+        )
+        """,
+    )
+    suspend fun getTasksByTag(tag: String): List<TaskEntity>
+
+    /**
+     * Retrieves all tasks with the given unique [name].
+     */
+    @Query(
+        """
+        SELECT * FROM tasks
+        WHERE uniqueTaskName = :name
+        """,
+    )
+    suspend fun getTasksByName(name: String): List<TaskEntity>
+
+    /**
+     * Observes real-time updates for all tasks with the given unique [name].
+     */
+    @Query(
+        """
+        SELECT * FROM tasks
+        WHERE uniqueTaskName = :name
+        """,
+    )
+    fun observeTasksByName(name: String): Flow<List<TaskEntity>>
+
+    /**
      * Retrieves all dependency records across all chains.
      */
     @Query("""SELECT * FROM task_dependencies""")
@@ -338,8 +520,8 @@ internal interface TaskDao {
     fun observeTasksByTag(tag: String): Flow<List<TaskEntity>>
 
     /**
-     * Retrieves the task with the given unique [name] that has no dependency edges
-     * pointing to it as a parent (i.e. a leaf node in its chain).
+     * Retrieves all tasks with the given unique [name] that have no dependency edges
+     * pointing to them as a parent (i.e. sink leaf nodes in the named DAG).
      */
     @Query(
         """
@@ -349,10 +531,9 @@ internal interface TaskDao {
               SELECT 1 FROM task_dependencies d
               WHERE d.parentTaskId = t.id
           )
-        LIMIT 1
         """,
     )
-    suspend fun getLeafByName(name: String): TaskEntity?
+    suspend fun getLeavesByName(name: String): List<TaskEntity>
 
     /**
      * Retrieves all tasks with the given unique [name] that are currently in any of [states].

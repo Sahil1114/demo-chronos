@@ -44,5 +44,7 @@ internal fun TaskRequest.toEntity(
     windowStartHour = constraints.allowedTimeWindow?.startHour,
     windowEndHour = constraints.allowedTimeWindow?.endHour,
     windowTimeZone = constraints.allowedTimeWindow?.timeZone,
-    repeatIntervalMs = repeatInterval?.inWholeMilliseconds
+    repeatIntervalMs = repeatInterval?.inWholeMilliseconds,
+    inputMergerId = inputMerger.id,
+    initialDelayMs = initialDelay.inWholeMilliseconds,
 )

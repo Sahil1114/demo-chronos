@@ -24,4 +24,9 @@ internal expect class Daemon(
      * Stops the daemon event loop and unregisters any active background listeners.
      */
     fun stop()
+
+    /**
+     * Wakes the daemon loop immediately to re-evaluate pending tasks.
+     */
+    fun triggerWake()
 }

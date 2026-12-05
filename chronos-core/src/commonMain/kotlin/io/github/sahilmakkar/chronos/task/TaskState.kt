@@ -73,4 +73,12 @@ public enum class TaskState {
      * This is a permanent terminal state; canceled tasks are never re-run or rescheduled.
      */
     CANCELLED,
+    ;
+
+    /**
+     * Returns `true` if this state represents a completed terminal lifecycle state
+     * ([SUCCEEDED], [FAILED], or [CANCELLED]).
+     */
+    public val isFinished: Boolean
+        get() = this == SUCCEEDED || this == FAILED || this == CANCELLED
 }

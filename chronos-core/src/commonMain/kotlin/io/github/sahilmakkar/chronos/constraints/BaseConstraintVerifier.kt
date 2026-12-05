@@ -22,24 +22,27 @@ internal abstract class BaseConstraintVerifier(
     private val clock: Clock = Clock.System
 ) : ConstraintVerifier {
 
-    /**
-     * Evaluates whether the device currently meets the network requirements specified in [entity].
-     *
-     * - If [TaskEntity.networkType] is [NetworkType.NOT_REQUIRED], returns `true`.
-     * - If no [NetworkChecker] is available, defaults to `true`.
-     * - If [NetworkType.CONNECTED], verifies active network connection.
-     * - If [NetworkType.UNMETERED], verifies active and unmetered (e.g. Wi-Fi) connection.
-     *
-     * @param entity The persistent task representation containing network constraints.
-     * @return `true` if current network conditions satisfy requirements; `false` otherwise.
-     */
-    protected fun verifyNetwork(entity: TaskEntity): Boolean {
+    protected class PassCache(
+        private val networkChecker: NetworkChecker?,
+    ) {
+        private var connected: Boolean? = null
+        private var unmetered: Boolean? = null
+
+        fun isConnected(): Boolean =
+            connected ?: (networkChecker?.isConnected() ?: true).also { connected = it }
+
+        fun isUnmetered(): Boolean =
+            unmetered ?: ((networkChecker?.isConnected() ?: true) && (networkChecker?.isUnmetered() ?: true))
+                .also { unmetered = it }
+    }
+
+    protected fun verifyNetwork(entity: TaskEntity, cache: PassCache? = null): Boolean {
         if (entity.networkType == NetworkType.NOT_REQUIRED) return true
-        val checker = networkChecker ?: return true
+        if (networkChecker == null) return true
         return when (entity.networkType) {
             NetworkType.NOT_REQUIRED -> true
-            NetworkType.CONNECTED -> checker.isConnected()
-            NetworkType.UNMETERED -> checker.isConnected() && checker.isUnmetered()
+            NetworkType.CONNECTED -> cache?.isConnected() ?: networkChecker.isConnected()
+            NetworkType.UNMETERED -> cache?.isUnmetered() ?: (networkChecker.isConnected() && networkChecker.isUnmetered())
         }
     }
 

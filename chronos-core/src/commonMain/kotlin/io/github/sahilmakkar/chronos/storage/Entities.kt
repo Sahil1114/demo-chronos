@@ -1,5 +1,6 @@
 package io.github.sahilmakkar.chronos.storage
 
+import androidx.room3.ColumnInfo
 import androidx.room3.ColumnTypeConverters
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
@@ -13,6 +14,7 @@ import io.github.sahilmakkar.chronos.task.TaskState
 import io.github.sahilmakkar.chronos.task.constraints.NetworkType
 import io.github.sahilmakkar.chronos.task.policy.BackoffPolicy
 import io.github.sahilmakkar.chronos.task.policy.DependentTaskPolicy
+import io.github.sahilmakkar.chronos.task.policy.InputMerger
 
 /**
  * Room entity representing an enqueued, active, or completed background task.
@@ -39,15 +41,20 @@ import io.github.sahilmakkar.chronos.task.policy.DependentTaskPolicy
  * @property windowEndHour Ending hour of allowed time-of-day execution window (0..24), or null.
  * @property windowTimeZone Timezone string for time window calculations, or null.
  * @property repeatIntervalMs Recurrence interval in milliseconds for periodic tasks, or null for one-time tasks.
+ * @property inputMergerId Identifier of the [InputMerger] strategy for combining parent outputs.
+st * @property initialDelayMs Configured initial delay in milliseconds before first execution eligibility.
  */
 @Entity(
     tableName = "tasks",
-    indices = [Index(value = ["uniqueTaskName"])]
+    indices = [
+        Index(value = ["uniqueTaskName"]),
+        Index(value = ["state", "scheduledAt"]),
+    ],
 )
 @ColumnTypeConverters(
     TaskStateConverter::class,
     BackoffPolicyConverter::class,
-    NetworkTypeConverter::class
+    NetworkTypeConverter::class,
 )
 internal data class TaskEntity(
     @PrimaryKey val id: String,
@@ -63,7 +70,6 @@ internal data class TaskEntity(
     val progressDataJson: String,
     val backoffPolicy: BackoffPolicy,
     val backoffDelayMs: Long,
-
     // Constraints
     val networkType: NetworkType,
     val requiresCharging: Boolean,
@@ -73,9 +79,13 @@ internal data class TaskEntity(
     val windowStartHour: Int?,
     val windowEndHour: Int?,
     val windowTimeZone: String?,
-
     // Periodic (null for one-time)
-    val repeatIntervalMs: Long? = null
+    val repeatIntervalMs: Long? = null,
+    // DAG / scheduling metadata
+    @ColumnInfo(defaultValue = "OVERWRITING")
+    val inputMergerId: String = InputMerger.Overwriting.id,
+    @ColumnInfo(defaultValue = "0")
+    val initialDelayMs: Long = 0L,
 )
 
 /**
@@ -91,14 +101,14 @@ internal data class TaskEntity(
             entity = TaskEntity::class,
             parentColumns = ["id"],
             childColumns = ["taskId"],
-            onDelete = ForeignKey.CASCADE
-        )
+            onDelete = ForeignKey.CASCADE,
+        ),
     ],
-    indices = [Index(value = ["tag"]), Index(value = ["taskId"])]
+    indices = [Index(value = ["tag"]), Index(value = ["taskId"])],
 )
 internal data class TaskTagEntity(
     val taskId: String,
-    val tag: String
+    val tag: String,
 )
 
 /**
@@ -116,20 +126,20 @@ internal data class TaskTagEntity(
             entity = TaskEntity::class,
             parentColumns = ["id"],
             childColumns = ["parentTaskId"],
-            onDelete = ForeignKey.CASCADE
+            onDelete = ForeignKey.CASCADE,
         ),
         ForeignKey(
             entity = TaskEntity::class,
             parentColumns = ["id"],
             childColumns = ["childTaskId"],
-            onDelete = ForeignKey.CASCADE
-        )
+            onDelete = ForeignKey.CASCADE,
+        ),
     ],
-    indices = [Index(value = ["parentTaskId"]), Index(value = ["childTaskId"])]
+    indices = [Index(value = ["parentTaskId"]), Index(value = ["childTaskId"])],
 )
 @ColumnTypeConverters(DependentTaskPolicyConverter::class)
 internal data class TaskDependencyEntity(
     val parentTaskId: String,
     val childTaskId: String,
-    val chainFailurePolicy: DependentTaskPolicy = DependentTaskPolicy.STOP_ON_FAILURE
+    val chainFailurePolicy: DependentTaskPolicy = DependentTaskPolicy.STOP_ON_FAILURE,
 )

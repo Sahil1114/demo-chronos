@@ -54,6 +54,51 @@ public class TaskChain(
         )
     }
 
+    /**
+     * Branches this sequential chain into a parallel fan-out [TaskContinuation] where every task
+     * in [requests] depends on the last task in this chain.
+     *
+     * @param requests Downstream tasks to execute concurrently after this chain completes.
+     * @param onFailure Failure propagation policy applied if the prior task fails.
+     * @return A [TaskContinuation] representing the branched DAG.
+     */
+    public fun then(
+        requests: List<TaskRequest>,
+        onFailure: DependentTaskPolicy = DependentTaskPolicy.STOP_ON_FAILURE,
+    ): TaskContinuation = toContinuation().then(requests = requests, onFailure = onFailure)
+
+    /**
+     * Converts this linear [TaskChain] into an equivalent [TaskContinuation].
+     */
+    public fun toContinuation(): TaskContinuation {
+        val edges = buildChainEdges()
+        return TaskContinuation(
+            tasks = requests.toList(),
+            edges = edges,
+            leafTasks = listOfNotNull(requests.lastOrNull()),
+        )
+    }
+
+    /**
+     * Converts this linear [TaskChain] into a validated [TaskGraph].
+     */
+    public fun toTaskGraph(): TaskGraph = TaskGraph(
+        tasks = requests,
+        edges = buildChainEdges(),
+    )
+
+    private fun buildChainEdges(): List<TaskDependencyEdge> {
+        if (requests.size <= 1) return emptyList()
+        return List(size = requests.size - 1) { index ->
+            val policy = failurePolicies.getOrElse(index) { DependentTaskPolicy.STOP_ON_FAILURE }
+            TaskDependencyEdge(
+                parentTaskId = requests[index].id,
+                childTaskId = requests[index + 1].id,
+                failurePolicy = policy,
+            )
+        }
+    }
+
     public companion object {
         /**
          * Begins a new chain starting with the specified task request.

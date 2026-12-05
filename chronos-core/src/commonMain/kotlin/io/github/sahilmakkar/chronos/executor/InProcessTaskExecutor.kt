@@ -7,9 +7,13 @@ import io.github.sahilmakkar.chronos.task.TaskResult
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.model.toJson
+import io.github.sahilmakkar.chronos.worker.InternalChronosApi
+import io.github.sahilmakkar.chronos.worker.StopReason
 import io.github.sahilmakkar.chronos.worker.WorkerRegistry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 /**
@@ -58,6 +62,7 @@ internal class InProcessTaskExecutor(
                 )
             }
 
+        @OptIn(InternalChronosApi::class)
         worker.setProgressListener { progress ->
             db.taskDao().updateTaskProgress(
                 id = entity.id,
@@ -73,6 +78,9 @@ internal class InProcessTaskExecutor(
                 worker.doWork()
             }
         } catch (e: TimeoutCancellationException) {
+            withContext(NonCancellable) {
+                runCatching { worker.onStopped(StopReason.TIMEOUT) }
+            }
             TaskResult.Failure(
                 outputData =
                     taskDataOf(
@@ -80,6 +88,9 @@ internal class InProcessTaskExecutor(
                     ),
             )
         } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                runCatching { worker.onStopped(StopReason.CANCELLED) }
+            }
             throw e
         } catch (e: Exception) {
             TaskResult.Failure(

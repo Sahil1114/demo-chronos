@@ -1,5 +1,6 @@
 package io.github.sahilmakkar.chronos.constraints
 
+import io.github.sahilmakkar.chronos.port.ConstraintVerifier
 import io.github.sahilmakkar.chronos.port.NetworkChecker
 import io.github.sahilmakkar.chronos.storage.TaskEntity
 import java.io.File
@@ -8,28 +9,38 @@ import kotlin.time.Clock
 
 /**
  * JVM implementation of [ConstraintVerifier] evaluating network and execution window constraints.
- *
- * Checks standard host filesystem usable space (> 100MB in the user's home directory),
- * network reachability via Java NIO/networking APIs, and time window restrictions.
- *
- * @param networkChecker Network connectivity verifier.
- * @param clock Time provider for evaluating time windows. Defaults to [Clock.System].
  */
 internal class JvmConstraintVerifier(
-    networkChecker: NetworkChecker,
+    private val networkChecker: NetworkChecker,
     clock: Clock = Clock.System
 ) : BaseConstraintVerifier(networkChecker, clock) {
 
-    /**
-     * Checks if all constraints defined on [entity] are met on JVM.
-     *
-     * @param entity The task record containing constraints to check.
-     * @return `true` if all constraints pass; `false` otherwise.
-     */
-    override fun isSatisfied(entity: TaskEntity): Boolean {
-        if (!verifyNetwork(entity)) return false
-        if (entity.requiresStorageNotLow && !isStorageNotLow()) return false
+    override suspend fun isSatisfied(entity: TaskEntity): Boolean =
+        evaluate(entity = entity, cache = null, state = null)
+
+    override fun newPassVerifier(): ConstraintVerifier {
+        val passCache = PassCache(networkChecker = networkChecker)
+        val state = JvmPassState()
+        return ConstraintVerifier { entity ->
+            evaluate(entity = entity, cache = passCache, state = state)
+        }
+    }
+
+    private class JvmPassState {
+        var storageNotLow: Boolean? = null
+    }
+
+    private fun evaluate(
+        entity: TaskEntity,
+        cache: PassCache?,
+        state: JvmPassState?,
+    ): Boolean {
         if (!verifyTimeWindow(entity)) return false
+        if (!verifyNetwork(entity, cache = cache)) return false
+        if (entity.requiresStorageNotLow) {
+            val storageOk = state?.storageNotLow ?: isStorageNotLow().also { state?.storageNotLow = it }
+            if (!storageOk) return false
+        }
         return true
     }
 

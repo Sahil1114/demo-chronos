@@ -1,5 +1,10 @@
 package io.github.sahilmakkar.chronos.engine
 
+import android.annotation.SuppressLint
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -7,9 +12,6 @@ import kotlin.time.Clock
 
 /**
  * Android background daemon orchestrating active task execution and reactive due-time loops.
- *
- * Upon startup, performs orphan recovery (resetting abandoned `RUNNING` tasks to `ENQUEUED`)
- * and chain recovery (re-evaluating stalled chain dependents).
  */
 internal actual class Daemon actual constructor(
     private val coroutineScope: CoroutineScope,
@@ -17,7 +19,24 @@ internal actual class Daemon actual constructor(
     private val db: ChronosDatabase,
     private val clock: Clock
 ) {
+    private var appContext: Context? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val dueTimeLoop = DueTimeLoop(db = db, coordinator = coordinator, clock = clock)
+
+    constructor(
+        coroutineScope: CoroutineScope,
+        coordinator: TaskCoordinator,
+        db: ChronosDatabase,
+        context: Context,
+        clock: Clock = Clock.System,
+    ) : this(
+        coroutineScope = coroutineScope,
+        coordinator = coordinator,
+        db = db,
+        clock = clock,
+    ) {
+        this.appContext = context.applicationContext
+    }
 
     actual fun start() {
         coroutineScope.launch {
@@ -25,9 +44,40 @@ internal actual class Daemon actual constructor(
             coordinator.sweepChainRecovery()
         }
         dueTimeLoop.start(coroutineScope = coroutineScope)
+        registerNetworkWake()
     }
 
     actual fun stop() {
+        unregisterNetworkWake()
         dueTimeLoop.stop()
+    }
+
+    actual fun triggerWake() {
+        dueTimeLoop.triggerWake()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun registerNetworkWake() {
+        val ctx = appContext ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback =
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    dueTimeLoop.triggerWake()
+                }
+            }
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }
+    }
+
+    private fun unregisterNetworkWake() {
+        val ctx = appContext ?: return
+        val callback = networkCallback ?: return
+        networkCallback = null
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(callback) }
     }
 }

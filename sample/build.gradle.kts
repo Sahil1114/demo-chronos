@@ -8,8 +8,6 @@ plugins {
 
 kotlin {
     androidTarget()
-    
-    jvm("desktop")
 
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         target.binaries.framework {
@@ -19,8 +17,6 @@ kotlin {
     }
 
     sourceSets {
-        val desktopMain by getting
-
         commonMain.dependencies {
             implementation(project(":chronos-core"))
             implementation(compose.runtime)
@@ -37,10 +33,6 @@ kotlin {
             implementation(libs.kotlinx.coroutines.android)
             implementation(libs.lifecycle.viewmodel.compose)
             implementation(libs.navigation.compose)
-        }
-        desktopMain.dependencies {
-            implementation(compose.desktop.currentOs)
-            implementation(libs.kotlinx.coroutines.core)
         }
     }
 
@@ -81,17 +73,6 @@ android {
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
-        }
-    }
-}
-
-compose.desktop {
-    application {
-        mainClass = "io.github.sahilmakkar.chronos.sample.MainKt"
-        nativeDistributions {
-            targetFormats(org.jetbrains.compose.desktop.application.dsl.TargetFormat.Dmg, org.jetbrains.compose.desktop.application.dsl.TargetFormat.Pkg, org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb)
-            packageName = "ChronosSample"
-            packageVersion = "1.0.0"
         }
     }
 }

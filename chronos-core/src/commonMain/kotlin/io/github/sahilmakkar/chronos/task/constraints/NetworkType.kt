@@ -25,7 +25,7 @@ public enum class NetworkType {
     /**
      * Requires an unmetered network connection (typically Wi-Fi or unmetered Ethernet).
      *
-     * On Android, this checks `NET_CAPABILITY_NOT_METERED`. On iOS and JVM, it checks for active Wi-Fi or wired connections.
+     * On Android, this checks `NET_CAPABILITY_NOT_METERED`. On iOS, it checks for active Wi-Fi or wired connections.
      * Recommended for large file downloads, database synchronization, and heavy media uploads.
      */
     UNMETERED

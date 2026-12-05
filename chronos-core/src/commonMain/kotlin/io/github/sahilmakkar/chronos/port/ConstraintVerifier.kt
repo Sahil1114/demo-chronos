@@ -6,7 +6,7 @@ import io.github.sahilmakkar.chronos.storage.TaskEntity
  * Internal architecture port evaluating whether hardware and environmental constraints
  * required by a [TaskEntity] are satisfied by the current host device state.
  *
- * Implementations are platform-specific (Android, iOS, JVM) and query system services such as
+ * Implementations are platform-specific (Android and iOS) and query system services such as
  * network managers, battery monitors, and storage metrics to ensure tasks only run when all
  * specified execution prerequisites are met.
  */

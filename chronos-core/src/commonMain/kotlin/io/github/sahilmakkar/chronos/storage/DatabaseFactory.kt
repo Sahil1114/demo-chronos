@@ -8,7 +8,6 @@ import io.github.sahilmakkar.chronos.PlatformSupport
  * Each target platform implements this factory to configure the database file location and SQLite driver:
  * - **Android**: Uses the application's private database directory (`/data/data/<pkg>/databases/chronos_work.db`).
  * - **iOS/Apple**: Uses the application sandbox documents directory (`NSDocumentDirectory`).
- * - **JVM**: Uses the current user's home directory (`~/.chronos/chronos_work.db`).
  *
  * All platforms utilize [androidx.sqlite.driver.bundled.BundledSQLiteDriver] for consistent, high-performance
  * SQLite operations with WAL (Write-Ahead Logging) enabled.

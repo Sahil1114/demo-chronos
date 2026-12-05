@@ -1,7 +1,7 @@
 # Chronos Project Manual
 
 ## Project Overview
-Chronos is a Kotlin Multiplatform (KMP) persistence-backed background task scheduling library for Android, iOS, and JVM Desktop.
+Chronos is a Kotlin Multiplatform (KMP) persistence-backed background task scheduling library for Android and iOS.
 
 ## Project Structure
 - `chronos-core/`: Core library (KMP)

@@ -3,9 +3,8 @@
 [![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-blue.svg?logo=kotlin)](https://kotlinlang.org/docs/multiplatform.html)
 [![Android](https://img.shields.io/badge/Platform-Android-green.svg?logo=android)](https://developer.android.com/)
 [![iOS](https://img.shields.io/badge/Platform-iOS-lightgrey.svg?logo=apple)](https://developer.apple.com/ios/)
-[![Desktop](https://img.shields.io/badge/Platform-JVM%20Desktop-orange.svg?logo=openjdk)](https://openjdk.org/)
 
-**Chronos Core** is a robust, persistence-backed background task scheduling and execution library for **Kotlin Multiplatform (KMP)** supporting **Android**, **iOS (Apple)**, and **JVM Desktop**.
+**Chronos Core** is a robust, persistence-backed background task scheduling and execution library for **Kotlin Multiplatform (KMP)** supporting **Android** and **iOS (Apple)**.
 
 Modeled after modern declarative work scheduling principles, Chronos gives you a unified, type-safe API for one-time, periodic, unique, and chained tasks while ensuring persistence across app launches, device reboots, and operating system process deaths.
 
@@ -32,12 +31,12 @@ Modeled after modern declarative work scheduling principles, Chronos gives you a
 
 ## Platform Execution Matrix
 
-| Subsystem | Android | iOS / Apple | JVM Desktop |
-| :--- | :--- | :--- | :--- |
-| **Persistence** | Room 3 KMP (`SQLite`) | Room 3 KMP (`SQLite`) | Room 3 KMP (`SQLite`) |
-| **Task Execution** | In-process coroutines (`InProcessTaskExecutor`) | In-process coroutines (`InProcessTaskExecutor`) | In-process coroutines (`InProcessTaskExecutor`) |
-| **Background Trigger** | `ChronosWakeWorker` (WorkManager) & `DueTimeLoop` | Apple `BGTaskScheduler` (`BGAppRefreshTask`) & `DueTimeLoop` | `DueTimeLoop` Coroutine Daemon |
-| **Network Checker** | `ConnectivityManager` | `NWPathMonitor` | Java `NetworkInterface` |
+| Subsystem | Android | iOS / Apple |
+| :--- | :--- | :--- |
+| **Persistence** | Room 3 KMP (`SQLite`) | Room 3 KMP (`SQLite`) |
+| **Task Execution** | In-process coroutines (`InProcessTaskExecutor`) | In-process coroutines (`InProcessTaskExecutor`) |
+| **Background Trigger** | `ChronosWakeWorker` (WorkManager) & `DueTimeLoop` | Apple `BGTaskScheduler` (`BGAppRefreshTask`) & `DueTimeLoop` |
+| **Network Checker** | `ConnectivityManager` | `NWPathMonitor` |
 
 ---
 
@@ -113,13 +112,6 @@ In your iOS `Info.plist`, configure `BGTaskSchedulerPermittedIdentifiers` and ba
     <string>fetch</string>
     <string>processing</string>
 </array>
-```
-
-#### JVM Desktop
-```kotlin
-ChronosWorkers.registerGeneratedWorkers()
-ChronosWorkers.register(className = "com.example.SyncWorker") { inputData -> SyncWorker(inputData) }
-Chronos.initialize(support = PlatformSupport())
 ```
 
 > **Tip:** You can use the compile-time `chronos-processor` (KSP) to automatically generate worker registrations via `@RegisterWorker` and call `ChronosWorkers.registerGeneratedWorkers()`.

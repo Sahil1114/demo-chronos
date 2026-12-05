@@ -27,6 +27,13 @@ public final class io/github/sahilmakkar/chronos/Chronos$DefaultImpls {
 	public static fun enqueue (Lio/github/sahilmakkar/chronos/Chronos;Lio/github/sahilmakkar/chronos/task/TaskContinuation;)V
 }
 
+public final class io/github/sahilmakkar/chronos/ChronosJobService : android/app/job/JobService {
+	public fun <init> ()V
+	public fun onDestroy ()V
+	public fun onStartJob (Landroid/app/job/JobParameters;)Z
+	public fun onStopJob (Landroid/app/job/JobParameters;)Z
+}
+
 public final class io/github/sahilmakkar/chronos/ChronosKt {
 	public static final fun awaitTask (Lio/github/sahilmakkar/chronos/Chronos;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun beginWith (Lio/github/sahilmakkar/chronos/Chronos;Lio/github/sahilmakkar/chronos/task/request/TaskRequest;)Lio/github/sahilmakkar/chronos/task/TaskChain;
@@ -36,12 +43,13 @@ public final class io/github/sahilmakkar/chronos/ChronosKt {
 	public static final fun shutdown (Lio/github/sahilmakkar/chronos/Chronos$Companion;)V
 }
 
-public final class io/github/sahilmakkar/chronos/Chronos_jvmKt {
+public final class io/github/sahilmakkar/chronos/Chronos_androidKt {
 	public static final fun initialize (Lio/github/sahilmakkar/chronos/Chronos$Companion;Lio/github/sahilmakkar/chronos/PlatformSupport;)Lio/github/sahilmakkar/chronos/Chronos;
 }
 
 public final class io/github/sahilmakkar/chronos/PlatformSupport {
-	public fun <init> ()V
+	public fun <init> (Landroid/content/Context;)V
+	public final fun getContext ()Landroid/content/Context;
 }
 
 public abstract interface annotation class io/github/sahilmakkar/chronos/RegisterWorker : java/lang/annotation/Annotation {
@@ -179,10 +187,6 @@ public final class io/github/sahilmakkar/chronos/task/TaskState : java/lang/Enum
 }
 
 public abstract interface annotation class io/github/sahilmakkar/chronos/task/constraints/BestEffortOnIOS : java/lang/annotation/Annotation {
-	public abstract fun message ()Ljava/lang/String;
-}
-
-public abstract interface annotation class io/github/sahilmakkar/chronos/task/constraints/BestEffortOnJVM : java/lang/annotation/Annotation {
 	public abstract fun message ()Ljava/lang/String;
 }
 

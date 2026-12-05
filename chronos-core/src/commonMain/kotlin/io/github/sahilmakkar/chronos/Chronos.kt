@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.first
  * Main entry point and coordinator for the Chronos background task scheduling framework.
  *
  * Chronos provides persistent, constraint-aware, battery-efficient background task execution
- * across Kotlin Multiplatform targets (Android, iOS, and JVM). Tasks enqueued into Chronos are
+ * across Kotlin Multiplatform targets (Android and iOS). Tasks enqueued into Chronos are
  * durably persisted in an embedded Room SQLite database, surviving application termination and device restarts.
  *
  * ### Core Capabilities:
@@ -259,7 +259,7 @@ public interface Chronos : AutoCloseable {
  * Initializes the process-wide Chronos singleton instance for the current platform runtime.
  *
  * This function should typically be called once during application startup (e.g. inside `Application.onCreate`
- * on Android, or at application launch on iOS/Desktop).
+ * on Android, or at application launch on iOS).
  *
  * Calling this method registers the created instance globally, making it accessible via [Chronos.Companion.instance].
  * If a Chronos instance is already initialized, calling this will replace it and shut down the previous instance.

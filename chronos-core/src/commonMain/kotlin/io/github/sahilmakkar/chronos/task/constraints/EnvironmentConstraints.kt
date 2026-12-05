@@ -11,7 +11,7 @@ package io.github.sahilmakkar.chronos.task.constraints
  * ### Platform Support
  * Certain constraints (such as [requiresDeviceIdle]) are only natively supported on Android. For unsupported
  * platforms, the constraint operates on a best-effort basis (behaving as satisfied). Such constraints are annotated
- * with [BestEffortOnIOS] or [BestEffortOnJVM].
+ * with [BestEffortOnIOS].
  *
  * ### Usage Example
  * ```kotlin
@@ -36,7 +36,6 @@ public data class EnvironmentConstraints(
     public val requiresBatteryNotLow: Boolean = false,
     public val requiresStorageNotLow: Boolean = false,
     @BestEffortOnIOS("Device idle is not supported on iOS targets and behaves as a no-op.")
-    @BestEffortOnJVM("Device idle is not supported on JVM targets and behaves as a no-op.")
     public val requiresDeviceIdle: Boolean = false,
     public val allowedTimeWindow: TimeWindow? = null
 ) {
@@ -130,12 +129,3 @@ public data class EnvironmentConstraints(
 @Target(AnnotationTarget.PROPERTY, AnnotationTarget.FUNCTION, AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.BINARY)
 public annotation class BestEffortOnIOS(public val message: String = "")
-
-/**
- * Documents an API or constraint feature that operates on a best-effort basis on JVM targets.
- *
- * @property message Informational explanation regarding JVM limitations or fallback behavior.
- */
-@Target(AnnotationTarget.PROPERTY, AnnotationTarget.FUNCTION, AnnotationTarget.CLASS)
-@Retention(AnnotationRetention.BINARY)
-public annotation class BestEffortOnJVM(public val message: String = "")

@@ -7,7 +7,7 @@ import kotlin.concurrent.Volatile
  * Process-wide entry point for registering [TaskWorker] factories in Chronos.
  *
  * Workers should be registered at application startup—such as inside `Application.onCreate`
- * on Android or during initial application setup on iOS and Desktop—prior to the execution
+ * on Android or during initial application setup on iOS—prior to the execution
  * of any scheduled tasks.
  *
  * ### Example:

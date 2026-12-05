@@ -7,7 +7,7 @@ import kotlin.time.Clock
 /**
  * Platform background daemon managing the active task dispatch loop and scheduled execution timing.
  *
- * Implemented across Android, Apple, and JVM targets using target-optimized background scheduling.
+ * Implemented across Android and Apple targets using target-optimized background scheduling.
  */
 internal expect class Daemon(
     coroutineScope: CoroutineScope,

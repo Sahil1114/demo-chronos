@@ -1,11 +1,30 @@
 package io.github.sahilmakkar.chronos.sample
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults.buttonColors
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -14,17 +33,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.sahilmakkar.chronos.Chronos
 import io.github.sahilmakkar.chronos.graph
+import io.github.sahilmakkar.chronos.task.constraints.EnvironmentConstraints
+import io.github.sahilmakkar.chronos.task.constraints.NetworkType
+import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.policy.BackoffPolicy
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
-import kotlin.time.Duration
+import io.github.sahilmakkar.chronos.task.request.PeriodicTaskRequest
+import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
+@Suppress("ktlint:standard:function-naming")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun App(chronos: Chronos) {
     val tasks by chronos
         .observeTasksByTag(tag = "sample-task")
         .collectAsState(initial = emptyList())
+    val uiScope = rememberCoroutineScope()
 
     MaterialTheme(
         colorScheme =
@@ -56,16 +83,14 @@ fun App(chronos: Chronos) {
                         .background(MaterialTheme.colorScheme.background)
                         .padding(16.dp),
             ) {
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Actions section
                 Text(
-                    text = "Enqueue Tasks",
+                    text = "Real Background & Foreground Tasks",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -74,44 +99,64 @@ fun App(chronos: Chronos) {
                         onClick = {
                             val req =
                                 OneTimeTaskRequest
-                                    .Builder(workerClass = SampleSuccessWorker::class)
-                                    .addTag(tag = "sample-task")
-                                    .build()
-                            chronos.enqueueTask(name = "sample-success-${req.id}", policy = ExistingTaskPolicy.REPLACE, request = req)
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Success")
-                    }
-                    Button(
-                        onClick = {
-                            val req =
-                                OneTimeTaskRequest
-                                    .Builder(workerClass = SampleFailureWorker::class)
-                                    .addTag(tag = "sample-task")
-                                    .build()
-                            chronos.enqueueTask(name = "sample-failure-${req.id}", policy = ExistingTaskPolicy.REPLACE, request = req)
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Failure")
-                    }
-                    Button(
-                        onClick = {
-                            val req =
-                                OneTimeTaskRequest
-                                    .Builder(workerClass = SampleRetryWorker::class)
-                                    .setBackoffCriteria(
-                                        policy = BackoffPolicy.LINEAR,
-                                        initialDelay = Duration.parse("3s"),
-                                        maxRetries = 3,
+                                    .Builder(workerClass = NetworkFetchWorker::class)
+                                    .setInputData(taskDataOf("url" to "https://httpbin.org/json"))
+                                    .setConstraints(
+                                        EnvironmentConstraints(requiredNetworkType = NetworkType.CONNECTED),
+                                    ).setBackoffCriteria(
+                                        policy = BackoffPolicy.EXPONENTIAL,
+                                        initialDelay = 5.seconds,
+                                        maxRetries = 2,
                                     ).addTag(tag = "sample-task")
                                     .build()
-                            chronos.enqueueTask(name = "sample-retry-${req.id}", policy = ExistingTaskPolicy.REPLACE, request = req)
+                            chronos.enqueueTask(
+                                name = "http-fetch-${req.id}",
+                                policy = ExistingTaskPolicy.REPLACE,
+                                request = req,
+                            )
                         },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Retry")
+                        Text("HTTP Fetch")
+                    }
+
+                    Button(
+                        onClick = {
+                            val fetch =
+                                OneTimeTaskRequest
+                                    .Builder(workerClass = NetworkFetchWorker::class)
+                                    .setInputData(taskDataOf("url" to "https://httpbin.org/uuid"))
+                                    .setConstraints(
+                                        EnvironmentConstraints(requiredNetworkType = NetworkType.CONNECTED),
+                                    ).addTag(tag = "sample-task")
+                                    .build()
+                            val persist =
+                                OneTimeTaskRequest
+                                    .Builder(workerClass = FileComputeAndPersistWorker::class)
+                                    .setInputData(taskDataOf("fileName" to "chronos_artifact_uuid.txt"))
+                                    .addTag(tag = "sample-task")
+                                    .build()
+                            val cleanup =
+                                OneTimeTaskRequest
+                                    .Builder(workerClass = CacheCleanupWorker::class)
+                                    .setInitialDelay(2.seconds)
+                                    .addTag(tag = "sample-task")
+                                    .build()
+                            val graph =
+                                chronos
+                                    .graph(request = fetch)
+                                    .followedBy(request = persist)
+                                    .followedBy(request = cleanup)
+                            chronos.enqueue(
+                                name = "sync-pipeline",
+                                policy = ExistingTaskPolicy.APPEND_OR_REPLACE,
+                                graph = graph,
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+                    ) {
+                        Text("Sync DAG")
                     }
                 }
 
@@ -123,31 +168,64 @@ fun App(chronos: Chronos) {
                 ) {
                     Button(
                         onClick = {
-                            val req1 =
+                            val req =
                                 OneTimeTaskRequest
-                                    .Builder(workerClass = SampleSuccessWorker::class)
+                                    .Builder(workerClass = LongRunningSyncWorker::class)
+                                    .setInputData(taskDataOf("steps" to 10))
+                                    .setTimeout(30.seconds)
                                     .addTag(tag = "sample-task")
                                     .build()
-                            val req2 =
-                                OneTimeTaskRequest
-                                    .Builder(workerClass = SampleSuccessWorker::class)
-                                    .addTag(tag = "sample-task")
-                                    .build()
-                            chronos.enqueue(
-                                graph = chronos.graph(request = req1).followedBy(request = req2),
+                            chronos.enqueueTask(
+                                name = "long-sync",
+                                policy = ExistingTaskPolicy.REPLACE,
+                                request = req,
                             )
                         },
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
                     ) {
-                        Text("Success Chain")
+                        Text("Long Sync")
                     }
+
                     Button(
                         onClick = {
-                            chronos.cancelAllTasks()
+                            val req =
+                                PeriodicTaskRequest
+                                    .Builder(workerClass = CacheCleanupWorker::class, repeatInterval = 15.minutes)
+                                    .setConstraints(
+                                        EnvironmentConstraints(requiresBatteryNotLow = true),
+                                    ).addTag(tag = "sample-task")
+                                    .build()
+                            chronos.enqueuePeriodicTask(
+                                name = "periodic-cleanup",
+                                policy = ExistingTaskPolicy.KEEP,
+                                request = req,
+                            )
                         },
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE57373)),
+                    ) {
+                        Text("Periodic 15m")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            uiScope.launch { chronos.pruneFinishedTasks() }
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = buttonColors(containerColor = Color(0xFF546E7A)),
+                    ) {
+                        Text("Prune Done")
+                    }
+                    Button(
+                        onClick = { chronos.cancelAllTasks() },
+                        modifier = Modifier.weight(1f),
+                        colors = buttonColors(containerColor = Color(0xFFE57373)),
                     ) {
                         Text("Cancel All")
                     }
@@ -155,9 +233,8 @@ fun App(chronos: Chronos) {
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Task List section
                 Text(
-                    text = "Scheduled Tasks (${tasks.size})",
+                    text = "Tasks (${tasks.size})",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground,
@@ -176,8 +253,11 @@ fun App(chronos: Chronos) {
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(tasks) { info ->
-                            TaskCard(info = info)
+                        items(tasks, key = { it.id }) { info ->
+                            TaskCard(
+                                info = info,
+                                onCancel = { id -> chronos.cancelTaskById(id = id) },
+                            )
                         }
                     }
                 }

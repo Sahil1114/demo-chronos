@@ -168,6 +168,31 @@ public class TestChronos @JvmOverloads constructor(
                     return
                 }
             }
+
+            ExistingTaskPolicy.APPEND_OR_REPLACE -> {
+                val leaves = findLeavesByName(name)
+                val infos = taskInfos.value
+                val hasBrokenLeaf =
+                    leaves.any { id ->
+                        val state = infos[id]?.state
+                        state == TaskState.FAILED || state == TaskState.CANCELLED
+                    }
+                if (leaves.isNotEmpty() && !hasBrokenLeaf) {
+                    leaves.forEach { leafId ->
+                        recordEdge(
+                            TaskDependencyEdge(
+                                parentTaskId = leafId,
+                                childTaskId = request.id,
+                                failurePolicy = DependentTaskPolicy.STOP_ON_FAILURE,
+                            ),
+                        )
+                    }
+                    enqueueInternal(request = request, uniqueName = name)
+                    return
+                } else if (hasBrokenLeaf) {
+                    activeIds.forEach { cancelTaskById(id = it) }
+                }
+            }
         }
         detachName(name)
         enqueueInternal(request = request, uniqueName = name)
@@ -176,15 +201,16 @@ public class TestChronos @JvmOverloads constructor(
     /**
      * Enqueues a unique periodic task into the in-memory test queue.
      *
-     * Honors [ExistingTaskPolicy.KEEP] and [ExistingTaskPolicy.REPLACE]; rejects [ExistingTaskPolicy.APPEND].
+     * Honors [ExistingTaskPolicy.KEEP] and [ExistingTaskPolicy.REPLACE]; rejects [ExistingTaskPolicy.APPEND]
+     * and [ExistingTaskPolicy.APPEND_OR_REPLACE].
      */
     public override fun enqueuePeriodicTask(
         name: String,
         policy: ExistingTaskPolicy,
         request: PeriodicTaskRequest,
     ) {
-        require(value = policy != ExistingTaskPolicy.APPEND) {
-            "APPEND policy is not supported for periodic work."
+        require(value = policy != ExistingTaskPolicy.APPEND && policy != ExistingTaskPolicy.APPEND_OR_REPLACE) {
+            "$policy policy is not supported for periodic work."
         }
         val activeIds = activeTaskIdsByName(name)
         when (policy) {
@@ -196,7 +222,9 @@ public class TestChronos @JvmOverloads constructor(
                 activeIds.forEach { cancelTaskById(id = it) }
             }
 
-            ExistingTaskPolicy.APPEND -> error("APPEND is rejected by require() above")
+            ExistingTaskPolicy.APPEND, ExistingTaskPolicy.APPEND_OR_REPLACE -> {
+                error("$policy is rejected by require() above")
+            }
         }
         detachName(name)
         enqueueInternal(request = request, uniqueName = name)
@@ -230,6 +258,81 @@ public class TestChronos @JvmOverloads constructor(
     public override fun enqueue(graph: TaskGraph) {
         graph.edges.forEach { edge -> recordEdge(edge = edge) }
         graph.topologicalOrder().forEach { enqueueInternal(request = it) }
+    }
+
+    public override fun enqueue(
+        name: String,
+        policy: ExistingTaskPolicy,
+        graph: TaskGraph,
+    ) {
+        if (graph.isEmpty()) return
+        val activeIds = activeTaskIdsByName(name)
+        when (policy) {
+            ExistingTaskPolicy.KEEP -> {
+                if (activeIds.isNotEmpty()) return
+            }
+
+            ExistingTaskPolicy.REPLACE -> {
+                activeIds.forEach { cancelTaskById(id = it) }
+            }
+
+            ExistingTaskPolicy.APPEND -> {
+                val leaves = findLeavesByName(name)
+                if (leaves.isNotEmpty()) {
+                    val ordered = graph.topologicalOrder()
+                    val childIds = graph.edges.mapTo(HashSet()) { it.childTaskId }
+                    val roots = ordered.filter { it.id !in childIds }
+                    graph.edges.forEach { edge -> recordEdge(edge = edge) }
+                    leaves.forEach { leafId ->
+                        roots.forEach { root ->
+                            recordEdge(
+                                TaskDependencyEdge(
+                                    parentTaskId = leafId,
+                                    childTaskId = root.id,
+                                    failurePolicy = DependentTaskPolicy.STOP_ON_FAILURE,
+                                ),
+                            )
+                        }
+                    }
+                    ordered.forEach { enqueueInternal(request = it, uniqueName = name) }
+                    return
+                }
+            }
+
+            ExistingTaskPolicy.APPEND_OR_REPLACE -> {
+                val leaves = findLeavesByName(name)
+                val infos = taskInfos.value
+                val hasBrokenLeaf =
+                    leaves.any { id ->
+                        val state = infos[id]?.state
+                        state == TaskState.FAILED || state == TaskState.CANCELLED
+                    }
+                if (leaves.isNotEmpty() && !hasBrokenLeaf) {
+                    val ordered = graph.topologicalOrder()
+                    val childIds = graph.edges.mapTo(HashSet()) { it.childTaskId }
+                    val roots = ordered.filter { it.id !in childIds }
+                    graph.edges.forEach { edge -> recordEdge(edge = edge) }
+                    leaves.forEach { leafId ->
+                        roots.forEach { root ->
+                            recordEdge(
+                                TaskDependencyEdge(
+                                    parentTaskId = leafId,
+                                    childTaskId = root.id,
+                                    failurePolicy = DependentTaskPolicy.STOP_ON_FAILURE,
+                                ),
+                            )
+                        }
+                    }
+                    ordered.forEach { enqueueInternal(request = it, uniqueName = name) }
+                    return
+                } else if (hasBrokenLeaf) {
+                    activeIds.forEach { cancelTaskById(id = it) }
+                }
+            }
+        }
+        detachName(name)
+        graph.edges.forEach { edge -> recordEdge(edge = edge) }
+        graph.topologicalOrder().forEach { enqueueInternal(request = it, uniqueName = name) }
     }
 
     /**

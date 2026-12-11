@@ -21,7 +21,11 @@ internal actual fun createRoomDatabase(support: PlatformSupport): ChronosDatabas
         context = context,
         name = dbFile.absolutePath
     ).setDriver(driver = BundledSQLiteDriver())
-        .addMigrations(ChronosDatabase.MIGRATION_1_2, ChronosDatabase.MIGRATION_2_3)
+        .addMigrations(
+            ChronosDatabase.MIGRATION_1_2,
+            ChronosDatabase.MIGRATION_2_3,
+            ChronosDatabase.MIGRATION_3_4,
+        )
         .setQueryCoroutineContext(context = Dispatchers.IO)
         .build()
 }

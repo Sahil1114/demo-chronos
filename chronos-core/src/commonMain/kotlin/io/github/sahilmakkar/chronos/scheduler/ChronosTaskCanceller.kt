@@ -1,106 +1,102 @@
 package io.github.sahilmakkar.chronos.scheduler
 
+import io.github.sahilmakkar.chronos.engine.TaskCoordinator
 import io.github.sahilmakkar.chronos.port.TaskCanceller
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
-import io.github.sahilmakkar.chronos.task.TaskState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.time.Clock
 
 /**
- * Default implementation of [TaskCanceller] handling task cancellation and dependency pruning.
- *
- * Transitions target tasks to [TaskState.CANCELLED], cascades cancellation to all downstream
- * chain dependents, and recalibrates background wake triggers.
+ * Default [TaskCanceller] implementation cancelling persisted state, in-flight workers, and wake triggers.
  */
 internal class ChronosTaskCanceller(
     private val db: ChronosDatabase,
     private val coroutineScope: CoroutineScope,
+    private val coordinator: TaskCoordinator? = null,
+    private val clock: Clock = Clock.System,
     private val onCancelById: ((String) -> Unit)? = null,
     private val onCancelByTag: ((String) -> Unit)? = null,
     private val onCancelAll: (() -> Unit)? = null,
-    private val wakeScheduler: WakeScheduler? = null
+    private val wakeScheduler: WakeScheduler? = null,
+    private val mutationMutex: Mutex = Mutex(),
 ) : TaskCanceller {
-
-    /**
-     * Cancels an active task matching [id] and cascades cancellation downstream.
-     *
-     * Transitions the target task to [TaskState.CANCELLED] if it is currently in an active state
-     * ([TaskState.ENQUEUED], [TaskState.RUNNING], or [TaskState.RETRYING]). If updated, recursively cancels
-     * all child tasks depending on this task, then recalibrates the OS wake timer.
-     *
-     * @param id Canonical UUID string of the task to cancel.
-     */
     override fun cancelTaskById(id: String) {
         onCancelById?.invoke(id)
         coroutineScope.launch {
-            val updated = db.taskDao().cancelTaskIfActive(id = id)
-            if (updated > 0) {
-                cancelDownstream(parentId = id)
+            mutationMutex.withLock {
+                val nowMs = clock.now().toEpochMilliseconds()
+                val updated = db.taskDao().cancelTaskIfActive(id = id, finishedAt = nowMs)
+                if (updated > 0) {
+                    coordinator?.cancelRunningTask(id = id)
+                    cancelDownstream(parentId = id, finishedAt = nowMs)
+                }
+                wakeScheduler?.scheduleNextWake()
             }
-            wakeScheduler?.scheduleNextWake()
         }
     }
 
-    /**
-     * Cancels all active tasks tagged with [tag] and cascades cancellation downstream.
-     *
-     * @param tag Tag grouping name identifying tasks to cancel.
-     */
     override fun cancelTaskByTag(tag: String) {
         onCancelByTag?.invoke(tag)
         coroutineScope.launch {
-            val visited = mutableSetOf<String>()
-            db.taskDao().getTaskIdsByTag(tag = tag).forEach { id ->
-                val updated = db.taskDao().cancelTaskIfActive(id = id)
-                if (updated > 0) {
-                    cancelDownstream(parentId = id, visited = visited)
+            mutationMutex.withLock {
+                val nowMs = clock.now().toEpochMilliseconds()
+                val visited = mutableSetOf<String>()
+                db.taskDao().getTaskIdsByTag(tag = tag).forEach { id ->
+                    val updated = db.taskDao().cancelTaskIfActive(id = id, finishedAt = nowMs)
+                    if (updated > 0) {
+                        coordinator?.cancelRunningTask(id = id)
+                        cancelDownstream(parentId = id, finishedAt = nowMs, visited = visited)
+                    }
                 }
+                wakeScheduler?.scheduleNextWake()
             }
-            wakeScheduler?.scheduleNextWake()
         }
     }
 
     override fun cancelTaskByName(name: String) {
         coroutineScope.launch {
-            val visited = mutableSetOf<String>()
-            db.taskDao().getTasksByName(name = name).forEach { task ->
-                val updated = db.taskDao().cancelTaskIfActive(id = task.id)
-                if (updated > 0) {
-                    cancelDownstream(parentId = task.id, visited = visited)
+            mutationMutex.withLock {
+                val nowMs = clock.now().toEpochMilliseconds()
+                val visited = mutableSetOf<String>()
+                db.taskDao().getTasksByName(name = name).forEach { task ->
+                    val updated = db.taskDao().cancelTaskIfActive(id = task.id, finishedAt = nowMs)
+                    if (updated > 0) {
+                        coordinator?.cancelRunningTask(id = task.id)
+                        cancelDownstream(parentId = task.id, finishedAt = nowMs, visited = visited)
+                    }
                 }
+                wakeScheduler?.scheduleNextWake()
             }
-            wakeScheduler?.scheduleNextWake()
         }
     }
 
-    /**
-     * Cancels all active tasks across the entire database.
-     *
-     * Transitions all tasks in [TaskState.ENQUEUED] or [TaskState.RETRYING] to [TaskState.CANCELLED]
-     * and cancels any pending OS background wake alarm/worker.
-     */
     override fun cancelAllTasks() {
         onCancelAll?.invoke()
         coroutineScope.launch {
-            db.taskDao().cancelAllActiveTasks()
-            wakeScheduler?.scheduleNextWake()
+            mutationMutex.withLock {
+                val nowMs = clock.now().toEpochMilliseconds()
+                db.taskDao().cancelAllActiveTasks(finishedAt = nowMs)
+                coordinator?.cancelAllRunningTasks()
+                wakeScheduler?.scheduleNextWake()
+            }
         }
     }
 
-    /**
-     * Recursively cancels all downstream dependent tasks of [parentId], using [visited] to avoid
-     * redundant work on diamond merges or infinite recursion on unexpected cycles.
-     */
     private suspend fun cancelDownstream(
         parentId: String,
+        finishedAt: Long,
         visited: MutableSet<String> = mutableSetOf(),
     ) {
         if (!visited.add(parentId)) return
         db.taskDao().getDependenciesForParent(parentTaskId = parentId).forEach { dep ->
             if (dep.childTaskId !in visited) {
-                val updated = db.taskDao().cancelTaskIfActive(id = dep.childTaskId)
+                val updated = db.taskDao().cancelTaskIfActive(id = dep.childTaskId, finishedAt = finishedAt)
                 if (updated > 0) {
-                    cancelDownstream(parentId = dep.childTaskId, visited = visited)
+                    coordinator?.cancelRunningTask(id = dep.childTaskId)
+                    cancelDownstream(parentId = dep.childTaskId, finishedAt = finishedAt, visited = visited)
                 }
             }
         }

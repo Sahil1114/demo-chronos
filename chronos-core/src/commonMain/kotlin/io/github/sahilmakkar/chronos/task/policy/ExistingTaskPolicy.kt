@@ -27,12 +27,12 @@ public enum class ExistingTaskPolicy {
     REPLACE,
 
     /**
-     * Appends the new task to the end of the existing active task (or task chain).
-     *
-     * Locates the leaf task of the existing unique chain and attaches the new request as a child
-     * dependent task, ensuring sequential execution after the current chain completes.
-     *
-     * Note: Not supported for periodic tasks.
+     * Appends the new task to the end of the existing chain under the unique name.
      */
     APPEND,
+
+    /**
+     * Appends to an active or succeeded chain, or replaces the chain if any leaf failed or was cancelled.
+     */
+    APPEND_OR_REPLACE,
 }

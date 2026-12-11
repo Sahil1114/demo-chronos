@@ -13,37 +13,23 @@ import io.github.sahilmakkar.chronos.worker.WorkerRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
- * In-process implementation of [TaskExecutor] that instantiates and runs [io.github.sahilmakkar.chronos.worker.TaskWorker] instances.
- *
- * Responsibilities:
- * 1. Resolves worker factories via [WorkerRegistry].
- * 2. Hooks the worker's progress callbacks to persist live progress updates into Room SQLite.
- * 3. Enforces execution timeouts via [withTimeout] if configured on the task entity.
- * 4. Catches exceptions and returns appropriate [TaskResult.Failure] objects.
+ * In-process [TaskExecutor] that instantiates and runs [io.github.sahilmakkar.chronos.worker.TaskWorker]s.
  */
 internal class InProcessTaskExecutor(
     private val db: ChronosDatabase,
     private val registry: WorkerRegistry,
+    private val progressThrottleInterval: Duration = 250.milliseconds,
 ) : TaskExecutor {
-    /**
-     * Instantiates and runs the worker for [entity], delivering [inputData] and returning the execution outcome.
-     *
-     * Execution flow:
-     * 1. Resolves worker constructor from [WorkerRegistry]. If unmapped, returns [TaskResult.Failure].
-     * 2. Hooks the worker's progress listener to persist intermediate updates into SQLite via [io.github.sahilmakkar.chronos.storage.TaskDao.updateTaskProgress].
-     * 3. Executes [io.github.sahilmakkar.chronos.worker.TaskWorker.doWork] wrapped with [withTimeout] if [TaskEntity.timeoutMs] is set.
-     * 4. Converts timeout exceptions into [TaskResult.Failure] with timeout diagnostic details.
-     * 5. Re-throws [CancellationException] to honor coroutine cooperative cancellation.
-     * 6. Converts all other exceptions into [TaskResult.Failure] with the exception message.
-     *
-     * @param entity Persistent task entity record.
-     * @param inputData Input parameters passed to the worker.
-     * @return Result of worker execution.
-     */
     override suspend fun execute(
         entity: TaskEntity,
         inputData: TaskData,
@@ -62,23 +48,68 @@ internal class InProcessTaskExecutor(
                 )
             }
 
+        val progressMutex = Mutex()
+        var lastWrittenJson: String? = null
+        var pendingJson: String? = null
+        var lastWriteMark: TimeMark? = null
+
+        suspend fun flushProgress() {
+            val toWrite =
+                progressMutex.withLock {
+                    val pending = pendingJson
+                    if (pending != null && pending != lastWrittenJson) {
+                        pendingJson = null
+                        lastWrittenJson = pending
+                        lastWriteMark = TimeSource.Monotonic.markNow()
+                        pending
+                    } else {
+                        pendingJson = null
+                        null
+                    }
+                }
+            if (toWrite != null) {
+                db.taskDao().updateTaskProgress(id = entity.id, progressJson = toWrite)
+            }
+        }
+
         @OptIn(InternalChronosApi::class)
         worker.setProgressListener { progress ->
-            db.taskDao().updateTaskProgress(
-                id = entity.id,
-                progressJson = progress.toJson(),
-            )
+            val json = progress.toJson()
+            val shouldWriteNow =
+                progressMutex.withLock {
+                    if (json == lastWrittenJson) {
+                        pendingJson = null
+                        return@withLock false
+                    }
+                    val mark = lastWriteMark
+                    if (mark == null || mark.elapsedNow() >= progressThrottleInterval) {
+                        pendingJson = null
+                        lastWrittenJson = json
+                        lastWriteMark = TimeSource.Monotonic.markNow()
+                        true
+                    } else {
+                        pendingJson = json
+                        false
+                    }
+                }
+            if (shouldWriteNow) {
+                db.taskDao().updateTaskProgress(id = entity.id, progressJson = json)
+            }
         }
 
         return try {
             val timeout = entity.timeoutMs
-            if (timeout != null && timeout > 0) {
-                withTimeout(timeMillis = timeout) { worker.doWork() }
-            } else {
-                worker.doWork()
-            }
+            val result =
+                if (timeout != null && timeout > 0) {
+                    withTimeout(timeMillis = timeout) { worker.doWork() }
+                } else {
+                    worker.doWork()
+                }
+            flushProgress()
+            result
         } catch (e: TimeoutCancellationException) {
             withContext(NonCancellable) {
+                flushProgress()
                 runCatching { worker.onStopped(StopReason.TIMEOUT) }
             }
             TaskResult.Failure(
@@ -93,6 +124,9 @@ internal class InProcessTaskExecutor(
             }
             throw e
         } catch (e: Exception) {
+            withContext(NonCancellable) {
+                flushProgress()
+            }
             TaskResult.Failure(
                 outputData =
                     taskDataOf(

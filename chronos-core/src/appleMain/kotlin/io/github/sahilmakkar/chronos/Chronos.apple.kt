@@ -11,49 +11,37 @@ import io.github.sahilmakkar.chronos.scheduler.IosWakeScheduler
 import io.github.sahilmakkar.chronos.storage.RoomTaskStore
 import io.github.sahilmakkar.chronos.storage.createRoomDatabase
 import io.github.sahilmakkar.chronos.worker.ChronosWorkers
-import io.github.sahilmakkar.chronos.worker.WorkerRegistry
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Mutex
 
 /**
- * Apple platform entry point implementing [Chronos.Companion.initialize].
- *
- * Initializes the Room SQLite database in the application documents sandbox (`<Documents>/chronos_work.db`),
- * configures Apple `BGTaskScheduler` background refresh handling via [IosWakeScheduler],
- * initializes [IosConstraintVerifier], and publishes the singleton instance accessible via [Chronos.Companion.instance].
- *
- * @param support Apple platform support provider.
- * @return The initialized [Chronos] engine instance.
+ * Initializes the Apple/iOS [Chronos] singleton with default [ChronosConfig].
  */
 public actual fun Chronos.Companion.initialize(
     support: PlatformSupport,
+): Chronos = initialize(support = support, config = ChronosConfig())
+
+/**
+ * Initializes the Apple/iOS [Chronos] singleton with the given [config].
+ */
+public actual fun Chronos.Companion.initialize(
+    support: PlatformSupport,
+    config: ChronosConfig,
 ): Chronos {
-    val impl =
-        buildIosChronos(
-            support = support,
-            registry = ChronosWorkers.registry,
-        )
+    val impl = buildIosChronos(support = support, config = config)
     ChronosRegistry.set(instance = impl)
     return impl
 }
 
-/**
- * Assembles and wires together the Apple/iOS runtime dependencies for [ChronosEngine].
- *
- * Wires the Room database, background coroutine scopes, [IosWakeScheduler],
- * [TaskCoordinator], [Daemon], [ChronosTaskEnqueuer], [ChronosTaskCanceller], and [RoomTaskStore].
- *
- * @param support Apple platform support provider.
- * @param registry Registered worker mapping.
- * @return A fully assembled [ChronosEngine].
- */
 internal fun buildIosChronos(
     support: PlatformSupport,
-    registry: WorkerRegistry,
+    config: ChronosConfig = ChronosConfig(),
 ): ChronosEngine {
-    val coroutineScope = CoroutineScope(context = SupervisorJob() + Dispatchers.Default)
+    val registry = config.workerRegistry ?: ChronosWorkers.registry
+    val coroutineScope = CoroutineScope(context = SupervisorJob() + config.executorDispatcher)
     val db = createRoomDatabase(support = support)
+    val mutationMutex = Mutex()
     lateinit var daemon: Daemon
     val networkChecker =
         IosNetworkChecker(
@@ -63,7 +51,6 @@ internal fun buildIosChronos(
     val taskExecutor = InProcessTaskExecutor(db = db, registry = registry)
     val constraintVerifier = IosConstraintVerifier(networkChecker = networkChecker)
 
-    // Built first so the coordinator can reference it; its callbacks are resolved lazily at wake time.
     lateinit var coordinator: TaskCoordinator
     val wakeScheduler =
         IosWakeScheduler(
@@ -78,7 +65,9 @@ internal fun buildIosChronos(
             db = db,
             taskExecutor = taskExecutor,
             constraintProvider = constraintVerifier,
+            maxConcurrentTasks = config.maxConcurrentTasks,
             wakeScheduler = wakeScheduler,
+            autoPruneFinishedAfterMs = config.autoPruneFinishedAfter?.inWholeMilliseconds,
         )
 
     daemon =
@@ -87,6 +76,7 @@ internal fun buildIosChronos(
             coordinator = coordinator,
             db = db,
             scheduler = wakeScheduler,
+            onStop = { networkChecker.stop() },
         )
 
     val enqueuer =
@@ -95,13 +85,16 @@ internal fun buildIosChronos(
             coroutineScope = coroutineScope,
             coordinator = coordinator,
             wakeScheduler = wakeScheduler,
+            mutationMutex = mutationMutex,
         )
 
     val canceller =
         ChronosTaskCanceller(
             db = db,
             coroutineScope = coroutineScope,
+            coordinator = coordinator,
             wakeScheduler = wakeScheduler,
+            mutationMutex = mutationMutex,
         )
 
     val taskStore = RoomTaskStore(dao = db.taskDao())

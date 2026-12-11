@@ -7,17 +7,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 /**
- * Production implementation of [TaskStore] providing reactive data observation flows and one-shot queries backed by [TaskDao].
+ * [TaskStore] implementation backed by Room [TaskDao].
  */
 internal class RoomTaskStore(
-    private val dao: TaskDao
+    private val dao: TaskDao,
 ) : TaskStore {
-
     override fun observeTask(id: String): Flow<TaskInfo?> =
-        dao.observeTask(id = id).map { entity ->
-            entity?.let {
-                val tags = dao.getTagsForTask(taskId = it.id).toSet()
-                it.toTaskInfo(tags = tags)
+        dao.observeTaskWithTags(id = id).map { result ->
+            result?.let { withTags ->
+                withTags.task.toTaskInfo(tags = withTags.tags.mapTo(HashSet()) { it.tag })
             }
         }
 
@@ -44,7 +42,8 @@ internal class RoomTaskStore(
     private suspend fun mapWithTags(entities: List<TaskEntity>): List<TaskInfo> {
         if (entities.isEmpty()) return emptyList()
         val tagsByTaskId =
-            dao.getTagsForTasks(taskIds = entities.map { it.id })
+            dao
+                .getTagsForTasksChunked(taskIds = entities.map { it.id })
                 .groupBy(keySelector = { it.taskId }, valueTransform = { it.tag })
         return entities.map { entity ->
             entity.toTaskInfo(tags = tagsByTaskId[entity.id]?.toSet() ?: emptySet())

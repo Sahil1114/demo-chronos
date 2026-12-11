@@ -86,6 +86,33 @@ internal data class TaskEntity(
     val inputMergerId: String = InputMerger.Overwriting.id,
     @ColumnInfo(defaultValue = "0")
     val initialDelayMs: Long = 0L,
+    val finishedAt: Long? = null,
+)
+
+/**
+ * Room projection pairing a [TaskEntity] with its associated [TaskTagEntity] rows.
+ */
+internal data class TaskWithTags(
+    @androidx.room3.Embedded val task: TaskEntity,
+    @androidx.room3.Relation(
+        parentColumns = ["id"],
+        entityColumns = ["taskId"],
+    )
+    val tags: List<TaskTagEntity>,
+)
+
+/**
+ * Lightweight scheduling projection used by [io.github.sahilmakkar.chronos.scheduler.WakeScheduler]
+ * to avoid deserializing JSON payloads when computing OS wakeups.
+ */
+internal data class WakeTaskCandidate(
+    val id: String,
+    val scheduledAt: Long,
+    val networkType: NetworkType,
+    val requiresCharging: Boolean,
+    val requiresBatteryNotLow: Boolean,
+    val requiresStorageNotLow: Boolean,
+    val requiresDeviceIdle: Boolean,
 )
 
 /**

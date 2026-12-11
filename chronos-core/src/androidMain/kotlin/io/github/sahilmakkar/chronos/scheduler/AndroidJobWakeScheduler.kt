@@ -7,6 +7,7 @@ import android.content.Context
 import android.os.Build
 import io.github.sahilmakkar.chronos.ChronosJobService
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
+import io.github.sahilmakkar.chronos.storage.WakeTaskCandidate
 import io.github.sahilmakkar.chronos.task.TaskState
 import io.github.sahilmakkar.chronos.task.constraints.NetworkType
 import kotlinx.coroutines.sync.Mutex
@@ -14,23 +15,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 
 /**
- * Android [WakeScheduler] implementation scheduling [ChronosJobService] jobs via native [JobScheduler].
+ * Android [WakeScheduler] implementation backed by native [JobScheduler].
  *
- * Implements Option B (the Wake Trigger architecture):
- * 1. Queries the database for the earliest pending task in `ENQUEUED` or `RETRYING` states.
- * 2. If no tasks remain pending, cancels pending [JobScheduler] wake jobs.
- * 3. Maps hardware and network constraints from the earliest task to [JobInfo.Builder].
- * 4. Schedules a [ChronosJobService] job with `minimumLatency` equal to `maxOf(0L, scheduledAt - now)`.
- *
- * Actively running jobs are never cancelled by rescheduling. [scheduleNextWake] is invoked from
- * inside a running wake pass (by the coordinator and by `runPendingTasksNow`), and scheduling a
- * [JobInfo] with the same ID as an active job on Android [JobScheduler] would cancel that running
- * job mid-execution. To prevent this, wakes alternate between [CHRONOS_JOB_ID] and [CHRONOS_JOB_ID_ALT]:
- * the next wake always uses an ID not currently executing in [ChronosJobService], while any idle
- * pending job on the other ID is cancelled.
- *
- * Limitation: [JobInfo] constraints are taken from the earliest pending task only. A later task
- * with looser constraints is not woken earlier than the earliest task's constraints allow.
+ * Schedules persisted [ChronosJobService] wakes using alternating job IDs so rescheduling
+ * never cancels an actively running wake pass, plus a secondary unconstrained slot so a
+ * constraint-blocked task cannot starve later unconstrained tasks.
  */
 internal class AndroidJobWakeScheduler(
     private val context: Context,
@@ -42,22 +31,13 @@ internal class AndroidJobWakeScheduler(
 ) : WakeScheduler {
     private val mutex = Mutex()
 
-    /**
-     * Inspects the database for the earliest pending task and schedules an Android [JobScheduler] wake job.
-     *
-     * Queries [io.github.sahilmakkar.chronos.storage.TaskDao.getNextDueTask] for tasks in `ENQUEUED`
-     * or `RETRYING` states. If no tasks remain, cancels all Chronos wake jobs (preserving any
-     * currently executing job so its wake pass can complete). Otherwise, calculates the delay until
-     * `scheduledAt`, translates environment constraints into [JobInfo], and schedules [ChronosJobService]
-     * under a job ID that is not currently active.
-     */
     override suspend fun scheduleNextWake() {
         mutex.withLock {
             val states = listOf(TaskState.ENQUEUED, TaskState.RETRYING)
-            val nextTask = db.taskDao().getNextDueTask(states = states)
+            val candidates = db.taskDao().getWakeCandidates(states = states)
             val activeIds = activeJobIdsProvider()
 
-            if (nextTask == null) {
+            if (candidates.isEmpty()) {
                 if (activeIds.isEmpty()) {
                     cancelWake()
                 } else {
@@ -66,71 +46,103 @@ internal class AndroidJobWakeScheduler(
                 return
             }
 
-            val targetJobId = JOB_IDS.firstOrNull { it !in activeIds } ?: return
-
+            val earliest = candidates.first()
             val nowMs = clock.now().toEpochMilliseconds()
-            val delayMs = maxOf(a = 0L, b = nextTask.scheduledAt - nowMs)
 
-            val networkType =
-                when (nextTask.networkType) {
-                    NetworkType.CONNECTED -> JobInfo.NETWORK_TYPE_ANY
-                    NetworkType.UNMETERED -> JobInfo.NETWORK_TYPE_UNMETERED
-                    NetworkType.NOT_REQUIRED -> JobInfo.NETWORK_TYPE_NONE
-                }
-
-            val builder =
-                JobInfo
-                    .Builder(targetJobId, ComponentName(context, ChronosJobService::class.java))
-                    .setMinimumLatency(delayMs)
-                    .setRequiredNetworkType(networkType)
-
-            if (nextTask.requiresCharging) {
-                builder.setRequiresCharging(true)
-            }
-            if (nextTask.requiresDeviceIdle) {
-                builder.setRequiresDeviceIdle(true)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (nextTask.requiresBatteryNotLow) {
-                    builder.setRequiresBatteryNotLow(true)
-                }
-                if (nextTask.requiresStorageNotLow) {
-                    builder.setRequiresStorageNotLow(true)
-                }
+            val primaryJobId = PRIMARY_JOB_IDS.firstOrNull { it !in activeIds }
+            if (primaryJobId != null) {
+                scheduleCandidate(jobId = primaryJobId, candidate = earliest, nowMs = nowMs)
+                PRIMARY_JOB_IDS
+                    .filter { it != primaryJobId && it !in activeIds }
+                    .forEach { jobScheduler.cancel(it) }
             }
 
-            jobScheduler.schedule(builder.build())
+            val fastCandidate =
+                if (earliest.hasConstraints()) {
+                    candidates.firstOrNull { !it.hasConstraints() }
+                } else {
+                    null
+                }
 
-            JOB_IDS
-                .filter { it != targetJobId && it !in activeIds }
-                .forEach { jobScheduler.cancel(it) }
+            if (fastCandidate != null) {
+                val fastJobId = FAST_JOB_IDS.firstOrNull { it !in activeIds }
+                if (fastJobId != null) {
+                    scheduleCandidate(jobId = fastJobId, candidate = fastCandidate, nowMs = nowMs)
+                    FAST_JOB_IDS
+                        .filter { it != fastJobId && it !in activeIds }
+                        .forEach { jobScheduler.cancel(it) }
+                }
+            } else {
+                FAST_JOB_IDS
+                    .filter { it !in activeIds }
+                    .forEach { jobScheduler.cancel(it) }
+            }
         }
     }
 
-    /**
-     * Cancels every [ChronosJobService] wake job registered by Chronos, including both alternating IDs.
-     */
+    private fun scheduleCandidate(
+        jobId: Int,
+        candidate: WakeTaskCandidate,
+        nowMs: Long,
+    ) {
+        val delayMs = maxOf(a = 0L, b = candidate.scheduledAt - nowMs)
+        val networkType =
+            when (candidate.networkType) {
+                NetworkType.CONNECTED -> JobInfo.NETWORK_TYPE_ANY
+                NetworkType.UNMETERED -> JobInfo.NETWORK_TYPE_UNMETERED
+                NetworkType.NOT_REQUIRED -> JobInfo.NETWORK_TYPE_NONE
+            }
+
+        val builder =
+            JobInfo
+                .Builder(jobId, ComponentName(context, ChronosJobService::class.java))
+                .setMinimumLatency(delayMs)
+                .setRequiredNetworkType(networkType)
+                .setPersisted(true)
+
+        if (candidate.requiresCharging) {
+            builder.setRequiresCharging(true)
+        }
+        if (candidate.requiresDeviceIdle) {
+            builder.setRequiresDeviceIdle(true)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (candidate.requiresBatteryNotLow) {
+                builder.setRequiresBatteryNotLow(true)
+            }
+            if (candidate.requiresStorageNotLow) {
+                builder.setRequiresStorageNotLow(true)
+            }
+        }
+
+        jobScheduler.schedule(builder.build())
+    }
+
     override fun cancelWake() {
-        JOB_IDS.forEach { jobScheduler.cancel(it) }
+        ALL_JOB_IDS.forEach { jobScheduler.cancel(it) }
     }
 
     private fun cancelIdleJobs(activeIds: Set<Int>) {
-        JOB_IDS
+        ALL_JOB_IDS
             .filter { it !in activeIds }
             .forEach { jobScheduler.cancel(it) }
     }
 
+    private fun WakeTaskCandidate.hasConstraints(): Boolean =
+        networkType != NetworkType.NOT_REQUIRED ||
+            requiresCharging ||
+            requiresBatteryNotLow ||
+            requiresStorageNotLow ||
+            requiresDeviceIdle
+
     companion object {
-        /**
-         * Primary job ID for Chronos wake jobs (`"CHRO"` in ASCII).
-         */
         const val CHRONOS_JOB_ID: Int = 0x4348524F
-
-        /**
-         * Alternate job ID used while [CHRONOS_JOB_ID] is actively running.
-         */
         const val CHRONOS_JOB_ID_ALT: Int = 0x43485250
+        const val CHRONOS_JOB_ID_FAST: Int = 0x43485251
+        const val CHRONOS_JOB_ID_FAST_ALT: Int = 0x43485252
 
-        private val JOB_IDS = listOf(CHRONOS_JOB_ID, CHRONOS_JOB_ID_ALT)
+        private val PRIMARY_JOB_IDS = listOf(CHRONOS_JOB_ID, CHRONOS_JOB_ID_ALT)
+        private val FAST_JOB_IDS = listOf(CHRONOS_JOB_ID_FAST, CHRONOS_JOB_ID_FAST_ALT)
+        private val ALL_JOB_IDS = PRIMARY_JOB_IDS + FAST_JOB_IDS
     }
 }

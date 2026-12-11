@@ -67,10 +67,7 @@ internal class AndroidConstraintVerifier(
 
     private fun isDeviceIdle(): Boolean {
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
-        if (powerManager.isDeviceIdleMode) {
-            return true
-        }
-        return !powerManager.isInteractive
+        return powerManager.isDeviceIdleMode
     }
 
     /**

@@ -147,18 +147,34 @@ internal interface TaskDao {
     suspend fun getAllTasks(): List<TaskEntity>
 
     /**
+     * Resets an interrupted RUNNING task back to ENQUEUED and reverts its attempt increment.
+     */
+    @Query(
+        """
+        UPDATE tasks
+        SET state = 'ENQUEUED',
+            runAttemptCount = CASE WHEN runAttemptCount > 0 THEN runAttemptCount - 1 ELSE 0 END
+        WHERE id = :id
+          AND state != 'CANCELLED'
+        """,
+    )
+    suspend fun resetInterruptedTask(id: String): Int
+
+    /**
      * Updates the lifecycle state of a task.
      */
     @Query(
         """
         UPDATE tasks
-        SET state = :state
+        SET state = :state,
+            finishedAt = :finishedAt
         WHERE id = :id
         """,
     )
     suspend fun updateTaskState(
         id: String,
         state: TaskState,
+        finishedAt: Long? = null,
     )
 
     /**
@@ -191,12 +207,16 @@ internal interface TaskDao {
     @Query(
         """
         UPDATE tasks
-        SET state = 'CANCELLED'
+        SET state = 'CANCELLED',
+            finishedAt = :finishedAt
         WHERE id = :id
           AND state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
         """,
     )
-    suspend fun cancelTaskIfActive(id: String): Int
+    suspend fun cancelTaskIfActive(
+        id: String,
+        finishedAt: Long = 0L,
+    ): Int
 
     /**
      * Transitions all non-terminal tasks to CANCELLED in a single query.
@@ -206,11 +226,12 @@ internal interface TaskDao {
     @Query(
         """
         UPDATE tasks
-        SET state = 'CANCELLED'
+        SET state = 'CANCELLED',
+            finishedAt = :finishedAt
         WHERE state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
         """,
     )
-    suspend fun cancelAllActiveTasks(): Int
+    suspend fun cancelAllActiveTasks(finishedAt: Long = 0L): Int
 
     /**
      * Updates a task's state and stores its terminal or failure output payload JSON.
@@ -219,7 +240,8 @@ internal interface TaskDao {
         """
         UPDATE tasks
         SET state = :state,
-            outputDataJson = :outputJson
+            outputDataJson = :outputJson,
+            finishedAt = :finishedAt
         WHERE id = :id
         """,
     )
@@ -227,6 +249,7 @@ internal interface TaskDao {
         id: String,
         state: TaskState,
         outputJson: String,
+        finishedAt: Long? = null,
     )
 
     /**
@@ -343,6 +366,16 @@ internal interface TaskDao {
         """,
     )
     suspend fun deleteFinishedTasks(): Int
+
+    @Query(
+        """
+        DELETE FROM tasks
+        WHERE state IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
+          AND finishedAt IS NOT NULL
+          AND finishedAt < :cutoffMs
+        """,
+    )
+    suspend fun deleteFinishedTasksOlderThan(cutoffMs: Long): Int
 
     /**
      * Deletes a task record from the database.
@@ -480,6 +513,40 @@ internal interface TaskDao {
         """,
     )
     fun observeTask(id: String): Flow<TaskEntity?>
+
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM tasks
+        WHERE id = :id
+        """,
+    )
+    fun observeTaskWithTags(id: String): Flow<TaskWithTags?>
+
+    @Query(
+        """
+        SELECT id, scheduledAt, networkType, requiresCharging, requiresBatteryNotLow, requiresStorageNotLow, requiresDeviceIdle
+        FROM tasks
+        WHERE state IN (:states)
+        ORDER BY scheduledAt ASC
+        """,
+    )
+    suspend fun getWakeCandidates(states: List<TaskState>): List<WakeTaskCandidate>
+
+    @Query(
+        """
+        SELECT * FROM task_dependencies
+        WHERE childTaskId IN (:childIds)
+        """,
+    )
+    suspend fun getDependenciesForChildren(childIds: List<String>): List<TaskDependencyEntity>
+
+    @Query(
+        """
+        SELECT EXISTS(SELECT 1 FROM tasks WHERE id = :id)
+        """,
+    )
+    suspend fun taskExists(id: String): Boolean
 
     /**
      * Observes the earliest scheduledAt timestamp among tasks in [states].

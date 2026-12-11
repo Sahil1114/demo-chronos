@@ -15,7 +15,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
@@ -64,6 +63,12 @@ internal class ChronosEngine(
 
     override fun enqueue(graph: TaskGraph) = enqueuer.enqueue(graph = graph)
 
+    override fun enqueue(
+        name: String,
+        policy: ExistingTaskPolicy,
+        graph: TaskGraph,
+    ) = enqueuer.enqueue(name = name, policy = policy, graph = graph)
+
     override fun cancelTaskById(id: String) = canceller.cancelTaskById(id = id)
 
     override fun cancelTaskByTag(tag: String) = canceller.cancelTaskByTag(tag = tag)
@@ -99,11 +104,20 @@ internal class ChronosEngine(
     override fun close() {
         daemon.stop()
         val job = coroutineScope.coroutineContext[Job]
+        if (job != null) {
+            job.invokeOnCompletion { onClose() }
+            job.cancel()
+        } else {
+            onClose()
+        }
+    }
+
+    suspend fun closeAndAwait() {
+        daemon.stop()
+        val job = coroutineScope.coroutineContext[Job]
         job?.cancel()
-        runBlocking {
-            withTimeoutOrNull(5.seconds) {
-                job?.children?.toList()?.joinAll()
-            }
+        withTimeoutOrNull(5.seconds) {
+            job?.children?.toList()?.joinAll()
         }
         onClose()
     }

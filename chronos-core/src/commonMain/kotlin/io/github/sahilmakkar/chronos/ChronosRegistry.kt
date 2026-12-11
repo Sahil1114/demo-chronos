@@ -1,26 +1,26 @@
 package io.github.sahilmakkar.chronos
 
-import io.github.sahilmakkar.chronos.task.request.TaskRequest
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * Process-wide singleton registry holding the active [Chronos] instance.
- *
- * Manages atomic assignment, automatic closing of superseded instances, and thread-safe reset on shutdown.
  */
+@OptIn(ExperimentalAtomicApi::class)
 internal object ChronosRegistry {
-    private var current: Chronos? = null
+    private val current = AtomicReference<Chronos?>(null)
 
     val instance: Chronos
-        get() = current ?: error("Chronos has not been initialized. Call Chronos.initialize(...) first.")
+        get() = current.load() ?: error("Chronos has not been initialized. Call Chronos.initialize(...) first.")
 
     fun set(instance: Chronos) {
-        if (current === instance) return
-        current?.close()
-        current = instance
+        val previous = current.exchange(instance)
+        if (previous != null && previous !== instance) {
+            previous.close()
+        }
     }
 
     fun clear() {
-        current?.close()
-        current = null
+        current.exchange(null)?.close()
     }
 }

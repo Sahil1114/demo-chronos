@@ -4,10 +4,14 @@ import io.github.sahilmakkar.chronos.scheduler.IosWakeScheduler
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
+import platform.UIKit.UIDeviceBatteryStateDidChangeNotification
+import platform.darwin.NSObjectProtocol
 import kotlin.time.Clock
 
 /**
- * Apple/iOS background daemon managing task scheduling loops and Apple `BGTaskScheduler` (via [IosWakeScheduler]) lifecycle integration.
+ * Apple/iOS background daemon managing startup recovery, reactive due-time loops, and `BGTaskScheduler`.
  */
 internal actual class Daemon actual constructor(
     private val coroutineScope: CoroutineScope,
@@ -16,6 +20,8 @@ internal actual class Daemon actual constructor(
     private val clock: Clock,
 ) {
     private lateinit var scheduler: IosWakeScheduler
+    private var onStopCallback: (() -> Unit)? = null
+    private var batteryObserver: NSObjectProtocol? = null
     private val dueTimeLoop = DueTimeLoop(db = db, coordinator = coordinator, clock = clock)
 
     constructor(
@@ -24,6 +30,7 @@ internal actual class Daemon actual constructor(
         db: ChronosDatabase,
         scheduler: IosWakeScheduler,
         clock: Clock = Clock.System,
+        onStop: (() -> Unit)? = null,
     ) : this(
         coroutineScope = coroutineScope,
         coordinator = coordinator,
@@ -31,6 +38,7 @@ internal actual class Daemon actual constructor(
         clock = clock,
     ) {
         this.scheduler = scheduler
+        this.onStopCallback = onStop
     }
 
     private fun requireScheduler() =
@@ -43,16 +51,28 @@ internal actual class Daemon actual constructor(
     actual fun start() {
         requireScheduler().register()
         coroutineScope.launch {
-            coordinator.sweepOrphans()
-            coordinator.sweepChainRecovery()
+            coordinator.performStartupRecovery()
             requireScheduler().scheduleNextWake()
         }
         dueTimeLoop.start(coroutineScope = coroutineScope)
+        batteryObserver =
+            NSNotificationCenter.defaultCenter.addObserverForName(
+                name = UIDeviceBatteryStateDidChangeNotification,
+                `object` = null,
+                queue = NSOperationQueue.mainQueue,
+            ) { _ ->
+                dueTimeLoop.triggerWake()
+            }
     }
 
     actual fun stop() {
+        batteryObserver?.let { observer ->
+            NSNotificationCenter.defaultCenter.removeObserver(observer)
+            batteryObserver = null
+        }
         dueTimeLoop.stop()
         requireScheduler().cancelWake()
+        onStopCallback?.invoke()
     }
 
     actual fun triggerWake() {

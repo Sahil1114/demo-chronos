@@ -21,6 +21,7 @@ public final class io/github/sahilmakkar/chronos/testing/TestChronos : io/github
 	public fun cancelTaskByTag (Ljava/lang/String;)V
 	public fun close ()V
 	public fun enqueue (Lio/github/sahilmakkar/chronos/task/TaskGraph;)V
+	public fun enqueue (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;Lio/github/sahilmakkar/chronos/task/TaskGraph;)V
 	public fun enqueuePeriodicTask (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;Lio/github/sahilmakkar/chronos/task/request/PeriodicTaskRequest;)V
 	public fun enqueueTask (Ljava/lang/String;Lio/github/sahilmakkar/chronos/task/policy/ExistingTaskPolicy;Lio/github/sahilmakkar/chronos/task/request/OneTimeTaskRequest;)V
 	public final fun getClock ()Lio/github/sahilmakkar/chronos/testing/FakeClock;

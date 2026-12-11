@@ -13,7 +13,7 @@ import androidx.sqlite.execSQL
  */
 @Database(
     entities = [TaskEntity::class, TaskTagEntity::class, TaskDependencyEntity::class],
-    version = 3
+    version = 4
 )
 @ConstructedBy(ChronosDatabaseConstructor::class)
 internal abstract class ChronosDatabase : RoomDatabase() {
@@ -41,6 +41,15 @@ internal abstract class ChronosDatabase : RoomDatabase() {
                 override suspend fun migrate(connection: SQLiteConnection) {
                     connection.execSQL(
                         "ALTER TABLE `tasks` ADD COLUMN `initialDelayMs` INTEGER NOT NULL DEFAULT 0"
+                    )
+                }
+            }
+
+        val MIGRATION_3_4: Migration =
+            object : Migration(3, 4) {
+                override suspend fun migrate(connection: SQLiteConnection) {
+                    connection.execSQL(
+                        "ALTER TABLE `tasks` ADD COLUMN `finishedAt` INTEGER DEFAULT NULL"
                     )
                 }
             }

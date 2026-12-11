@@ -1,26 +1,31 @@
 package io.github.sahilmakkar.chronos.engine
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
+import android.os.PowerManager
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 
 /**
- * Android background daemon orchestrating active task execution and reactive due-time loops.
+ * Android background daemon managing startup recovery, reactive due-time loops, and constraint wakeups.
  */
 internal actual class Daemon actual constructor(
     private val coroutineScope: CoroutineScope,
     private val coordinator: TaskCoordinator,
     private val db: ChronosDatabase,
-    private val clock: Clock
+    private val clock: Clock,
 ) {
     private var appContext: Context? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var constraintReceiver: BroadcastReceiver? = null
     private val dueTimeLoop = DueTimeLoop(db = db, coordinator = coordinator, clock = clock)
 
     constructor(
@@ -40,14 +45,15 @@ internal actual class Daemon actual constructor(
 
     actual fun start() {
         coroutineScope.launch {
-            coordinator.sweepOrphans()
-            coordinator.sweepChainRecovery()
+            coordinator.performStartupRecovery()
         }
         dueTimeLoop.start(coroutineScope = coroutineScope)
         registerNetworkWake()
+        registerConstraintReceiver()
     }
 
     actual fun stop() {
+        unregisterConstraintReceiver()
         unregisterNetworkWake()
         dueTimeLoop.stop()
     }
@@ -79,5 +85,37 @@ internal actual class Daemon actual constructor(
         networkCallback = null
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         runCatching { cm.unregisterNetworkCallback(callback) }
+    }
+
+    private fun registerConstraintReceiver() {
+        val ctx = appContext ?: return
+        val filter =
+            IntentFilter().apply {
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_BATTERY_OKAY)
+                addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+            }
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    dueTimeLoop.triggerWake()
+                }
+            }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ctx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                ctx.registerReceiver(receiver, filter)
+            }
+            constraintReceiver = receiver
+        }
+    }
+
+    private fun unregisterConstraintReceiver() {
+        val ctx = appContext ?: return
+        val receiver = constraintReceiver ?: return
+        constraintReceiver = null
+        runCatching { ctx.unregisterReceiver(receiver) }
     }
 }

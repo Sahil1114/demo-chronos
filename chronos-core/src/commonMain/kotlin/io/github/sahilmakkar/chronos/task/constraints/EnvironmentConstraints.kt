@@ -1,34 +1,7 @@
 package io.github.sahilmakkar.chronos.task.constraints
 
 /**
- * Execution prerequisites that must be satisfied by the host device before a task is eligible for dispatch.
- *
- * If any specified constraint is not satisfied when a task reaches its scheduled execution time, the task
- * remains in the [io.github.sahilmakkar.chronos.task.TaskState.ENQUEUED] state. Chronos evaluates constraints
- * dynamically via platform listeners and the background daemon loop, dispatching the task immediately once
- * all prerequisites are fulfilled.
- *
- * ### Platform Support
- * Certain constraints (such as [requiresDeviceIdle]) are only natively supported on Android. For unsupported
- * platforms, the constraint operates on a best-effort basis (behaving as satisfied). Such constraints are annotated
- * with [BestEffortOnIOS].
- *
- * ### Usage Example
- * ```kotlin
- * val constraints = EnvironmentConstraints.Builder()
- *     .setRequiredNetworkType(NetworkType.UNMETERED)
- *     .setRequiresCharging(true)
- *     .setRequiresBatteryNotLow(true)
- *     .setAllowedTimeWindow(TimeWindow(startHour = 2, endHour = 6, timeZone = "UTC"))
- *     .build()
- * ```
- *
- * @property requiredNetworkType Type of network connectivity required for task execution.
- * @property requiresCharging Whether the device must be plugged into external power and charging.
- * @property requiresBatteryNotLow Whether the device battery level must not be in a low battery state (> 15-20%).
- * @property requiresStorageNotLow Whether available device storage must not be critically low (> 100MB).
- * @property requiresDeviceIdle Whether the device must be idle. Best-effort on supported platforms.
- * @property allowedTimeWindow Optional time-of-day window outside of which the task will not execute.
+ * Device and environmental prerequisites that must be satisfied before a task is dispatched.
  */
 public data class EnvironmentConstraints(
     public val requiredNetworkType: NetworkType = NetworkType.NOT_REQUIRED,

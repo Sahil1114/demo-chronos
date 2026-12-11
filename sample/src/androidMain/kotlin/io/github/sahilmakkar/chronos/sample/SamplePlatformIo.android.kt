@@ -1,0 +1,56 @@
+package io.github.sahilmakkar.chronos.sample
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+internal actual suspend fun performHttpGet(url: String): HttpFetchResult =
+    withContext(Dispatchers.IO) {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            HttpFetchResult(statusCode = code, body = body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+internal actual suspend fun writeWorkArtifact(
+    fileName: String,
+    content: String,
+): FileWriteResult =
+    withContext(Dispatchers.IO) {
+        val dir = File(System.getProperty("java.io.tmpdir"), "chronos_sample")
+        if (!dir.exists()) dir.mkdirs()
+        val file = File(dir, fileName)
+        val bytes = content.encodeToByteArray()
+        file.writeBytes(bytes)
+        FileWriteResult(filePath = file.absolutePath, bytesWritten = bytes.size)
+    }
+
+internal actual suspend fun cleanupWorkArtifacts(prefix: String): CacheCleanupResult =
+    withContext(Dispatchers.IO) {
+        val dir = File(System.getProperty("java.io.tmpdir"), "chronos_sample")
+        if (!dir.exists()) return@withContext CacheCleanupResult(deletedFiles = 0, freedBytes = 0L)
+        var deleted = 0
+        var freed = 0L
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name.startsWith(prefix)) {
+                val len = file.length()
+                if (file.delete()) {
+                    deleted++
+                    freed += len
+                }
+            }
+        }
+        CacheCleanupResult(deletedFiles = deleted, freedBytes = freed)
+    }

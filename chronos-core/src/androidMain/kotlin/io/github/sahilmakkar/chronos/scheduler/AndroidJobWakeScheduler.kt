@@ -93,12 +93,24 @@ internal class AndroidJobWakeScheduler(
                 NetworkType.NOT_REQUIRED -> JobInfo.NETWORK_TYPE_NONE
             }
 
+        val canUseExpedited =
+            candidate.isExpedited &&
+                delayMs == 0L &&
+                !candidate.requiresDeviceIdle &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
         val builder =
             JobInfo
                 .Builder(jobId, ComponentName(context, ChronosJobService::class.java))
-                .setMinimumLatency(delayMs)
                 .setRequiredNetworkType(networkType)
-                .setPersisted(true)
+                .apply {
+                    if (canUseExpedited) {
+                        setExpedited(true)
+                    } else {
+                        setMinimumLatency(delayMs)
+                        setPersisted(true)
+                    }
+                }
 
         if (candidate.requiresCharging) {
             builder.setRequiresCharging(true)
@@ -115,7 +127,16 @@ internal class AndroidJobWakeScheduler(
             }
         }
 
-        jobScheduler.schedule(builder.build())
+        val scheduled = runCatching { jobScheduler.schedule(builder.build()) }
+        if (scheduled.isFailure && canUseExpedited) {
+            val fallback =
+                JobInfo
+                    .Builder(jobId, ComponentName(context, ChronosJobService::class.java))
+                    .setMinimumLatency(delayMs)
+                    .setRequiredNetworkType(networkType)
+                    .setPersisted(true)
+            jobScheduler.schedule(fallback.build())
+        }
     }
 
     override fun cancelWake() {

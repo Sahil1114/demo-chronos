@@ -23,3 +23,11 @@ internal expect suspend fun writeWorkArtifact(
 ): FileWriteResult
 
 internal expect suspend fun cleanupWorkArtifacts(prefix: String): CacheCleanupResult
+
+internal expect suspend fun downloadFileToDisk(
+    url: String,
+    fileName: String,
+    onProgress: suspend (bytesRead: Long, totalBytes: Long) -> Unit,
+): FileWriteResult
+
+internal expect suspend fun deleteWorkArtifact(fileName: String)

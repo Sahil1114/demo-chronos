@@ -39,10 +39,16 @@ public abstract class TaskWorker(public val inputData: TaskData = taskDataOf()) 
     public open suspend fun onStopped(reason: StopReason) {}
 
     private var progressListener: (suspend (TaskData) -> Unit)? = null
+    private var foregroundListener: (suspend (ForegroundInfo) -> Unit)? = null
 
     @InternalChronosApi
     public fun setProgressListener(listener: suspend (TaskData) -> Unit) {
         progressListener = listener
+    }
+
+    @InternalChronosApi
+    public fun setForegroundListener(listener: suspend (ForegroundInfo) -> Unit) {
+        foregroundListener = listener
     }
 
     /**
@@ -50,5 +56,12 @@ public abstract class TaskWorker(public val inputData: TaskData = taskDataOf()) 
      */
     public suspend fun setProgress(data: TaskData) {
         progressListener?.invoke(data)
+    }
+
+    /**
+     * Promotes this worker to a foreground service with a persistent notification on Android.
+     */
+    public suspend fun setForeground(foregroundInfo: ForegroundInfo) {
+        foregroundListener?.invoke(foregroundInfo)
     }
 }

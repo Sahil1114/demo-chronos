@@ -12,13 +12,19 @@ internal class ActiveTaskRegistry {
     private val mutex = Mutex()
     private val activeJobs = HashMap<String, Job>()
 
-    suspend fun register(taskId: String, job: Job) {
+    suspend fun register(
+        taskId: String,
+        job: Job,
+    ) {
         mutex.withLock {
             activeJobs[taskId] = job
         }
     }
 
-    suspend fun unregister(taskId: String, job: Job) {
+    suspend fun unregister(
+        taskId: String,
+        job: Job,
+    ) {
         mutex.withLock {
             if (activeJobs[taskId] === job) {
                 activeJobs.remove(taskId)
@@ -38,7 +44,7 @@ internal class ActiveTaskRegistry {
 
     suspend fun awaitAll() {
         while (true) {
-            val snapshot = mutex.withLock { activeJobs.values.filter { it.isActive } }
+            val snapshot = mutex.withLock { activeJobs.values.filter { !it.isCompleted } }
             if (snapshot.isEmpty()) return
             snapshot.forEach { it.join() }
         }

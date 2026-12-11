@@ -87,6 +87,8 @@ internal data class TaskEntity(
     @ColumnInfo(defaultValue = "0")
     val initialDelayMs: Long = 0L,
     val finishedAt: Long? = null,
+    @ColumnInfo(defaultValue = "0")
+    val isExpedited: Boolean = false,
 )
 
 /**
@@ -113,6 +115,7 @@ internal data class WakeTaskCandidate(
     val requiresBatteryNotLow: Boolean,
     val requiresStorageNotLow: Boolean,
     val requiresDeviceIdle: Boolean,
+    val isExpedited: Boolean = false,
 )
 
 /**

@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "3bab791226c60e254b5562c8355892c6",
+    "identityHash": "08dddc4c45c9e2a065646b4df7b821af",
     "entities": [
       {
         "tableName": "tasks",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `workerClassName` TEXT NOT NULL, `state` TEXT NOT NULL, `uniqueTaskName` TEXT, `maxRetries` INTEGER NOT NULL, `runAttemptCount` INTEGER NOT NULL, `timeoutMs` INTEGER, `scheduledAt` INTEGER NOT NULL, `inputDataJson` TEXT NOT NULL, `outputDataJson` TEXT NOT NULL, `progressDataJson` TEXT NOT NULL, `backoffPolicy` TEXT NOT NULL, `backoffDelayMs` INTEGER NOT NULL, `networkType` TEXT NOT NULL, `requiresCharging` INTEGER NOT NULL, `requiresBatteryNotLow` INTEGER NOT NULL, `requiresStorageNotLow` INTEGER NOT NULL, `requiresDeviceIdle` INTEGER NOT NULL, `windowStartHour` INTEGER, `windowEndHour` INTEGER, `windowTimeZone` TEXT, `repeatIntervalMs` INTEGER, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `workerClassName` TEXT NOT NULL, `state` TEXT NOT NULL, `uniqueTaskName` TEXT, `maxRetries` INTEGER NOT NULL, `runAttemptCount` INTEGER NOT NULL, `timeoutMs` INTEGER, `scheduledAt` INTEGER NOT NULL, `inputDataJson` TEXT NOT NULL, `outputDataJson` TEXT NOT NULL, `progressDataJson` TEXT NOT NULL, `backoffPolicy` TEXT NOT NULL, `backoffDelayMs` INTEGER NOT NULL, `networkType` TEXT NOT NULL, `requiresCharging` INTEGER NOT NULL, `requiresBatteryNotLow` INTEGER NOT NULL, `requiresStorageNotLow` INTEGER NOT NULL, `requiresDeviceIdle` INTEGER NOT NULL, `windowStartHour` INTEGER, `windowEndHour` INTEGER, `windowTimeZone` TEXT, `repeatIntervalMs` INTEGER, `inputMergerId` TEXT NOT NULL DEFAULT 'OVERWRITING', `initialDelayMs` INTEGER NOT NULL DEFAULT 0, `finishedAt` INTEGER, `isExpedited` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -133,6 +133,32 @@
             "fieldPath": "repeatIntervalMs",
             "columnName": "repeatIntervalMs",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "inputMergerId",
+            "columnName": "inputMergerId",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'OVERWRITING'"
+          },
+          {
+            "fieldPath": "initialDelayMs",
+            "columnName": "initialDelayMs",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "finishedAt",
+            "columnName": "finishedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "isExpedited",
+            "columnName": "isExpedited",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -150,6 +176,16 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_tasks_uniqueTaskName` ON `${TABLE_NAME}` (`uniqueTaskName`)"
+          },
+          {
+            "name": "index_tasks_state_scheduledAt",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "scheduledAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_tasks_state_scheduledAt` ON `${TABLE_NAME}` (`state`, `scheduledAt`)"
           }
         ]
       },
@@ -289,7 +325,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3bab791226c60e254b5562c8355892c6')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '08dddc4c45c9e2a065646b4df7b821af')"
     ]
   }
 }

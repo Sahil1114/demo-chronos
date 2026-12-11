@@ -1,8 +1,11 @@
 package io.github.sahilmakkar.chronos.sample
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -54,3 +57,55 @@ internal actual suspend fun cleanupWorkArtifacts(prefix: String): CacheCleanupRe
         }
         CacheCleanupResult(deletedFiles = deleted, freedBytes = freed)
     }
+
+internal actual suspend fun downloadFileToDisk(
+    url: String,
+    fileName: String,
+    onProgress: suspend (bytesRead: Long, totalBytes: Long) -> Unit,
+): FileWriteResult =
+    withContext(Dispatchers.IO) {
+        val dir = File(System.getProperty("java.io.tmpdir"), "chronos_sample")
+        if (!dir.exists()) dir.mkdirs()
+        val partFile = File(dir, "$fileName.part")
+        val targetFile = File(dir, fileName)
+
+        val connection =
+            (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 15_000
+            }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                error("HTTP $code")
+            }
+            val totalBytes = connection.contentLengthLong
+            val buffer = ByteArray(8192)
+            var totalRead = 0L
+            connection.inputStream.use { input ->
+                FileOutputStream(partFile).use { output ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        totalRead += read
+                        onProgress(totalRead, totalBytes)
+                    }
+                }
+            }
+            if (targetFile.exists()) targetFile.delete()
+            partFile.renameTo(targetFile)
+            FileWriteResult(filePath = targetFile.absolutePath, bytesWritten = totalRead.toInt())
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+internal actual suspend fun deleteWorkArtifact(fileName: String) {
+    withContext(Dispatchers.IO) {
+        val dir = File(System.getProperty("java.io.tmpdir"), "chronos_sample")
+        File(dir, fileName).delete()
+    }
+}

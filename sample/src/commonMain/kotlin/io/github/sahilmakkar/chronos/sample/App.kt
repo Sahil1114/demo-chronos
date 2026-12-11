@@ -103,7 +103,8 @@ fun App(chronos: Chronos) {
                                     .setInputData(taskDataOf("url" to "https://httpbin.org/json"))
                                     .setConstraints(
                                         EnvironmentConstraints(requiredNetworkType = NetworkType.CONNECTED),
-                                    ).setBackoffCriteria(
+                                    ).setExpedited()
+                                    .setBackoffCriteria(
                                         policy = BackoffPolicy.EXPONENTIAL,
                                         initialDelay = 5.seconds,
                                         maxRetries = 2,
@@ -215,12 +216,37 @@ fun App(chronos: Chronos) {
                 ) {
                     Button(
                         onClick = {
+                            val req =
+                                OneTimeTaskRequest
+                                    .Builder(workerClass = FileDownloadWorker::class)
+                                    .setInputData(
+                                        taskDataOf(
+                                            "url" to "https://httpbin.org/bytes/65536",
+                                            "fileName" to "chronos_sample_64k.bin",
+                                        ),
+                                    ).setConstraints(
+                                        EnvironmentConstraints(requiredNetworkType = NetworkType.CONNECTED),
+                                    ).setTimeout(60.seconds)
+                                    .addTag(tag = "sample-task")
+                                    .build()
+                            chronos.enqueueTask(
+                                name = "file-download-${req.id}",
+                                policy = ExistingTaskPolicy.REPLACE,
+                                request = req,
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Download")
+                    }
+                    Button(
+                        onClick = {
                             uiScope.launch { chronos.pruneFinishedTasks() }
                         },
                         modifier = Modifier.weight(1f),
                         colors = buttonColors(containerColor = Color(0xFF546E7A)),
                     ) {
-                        Text("Prune Done")
+                        Text("Prune")
                     }
                     Button(
                         onClick = { chronos.cancelAllTasks() },

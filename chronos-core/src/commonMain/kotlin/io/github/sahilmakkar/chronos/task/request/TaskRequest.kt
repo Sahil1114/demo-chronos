@@ -54,4 +54,5 @@ public sealed class TaskRequest {
     public abstract val isPeriodic: Boolean
     public abstract val repeatInterval: Duration?
     public abstract val inputMerger: InputMerger
+    public open val isExpedited: Boolean = false
 }

@@ -47,4 +47,5 @@ internal fun TaskRequest.toEntity(
     repeatIntervalMs = repeatInterval?.inWholeMilliseconds,
     inputMergerId = inputMerger.id,
     initialDelayMs = initialDelay.inWholeMilliseconds,
+    isExpedited = isExpedited,
 )

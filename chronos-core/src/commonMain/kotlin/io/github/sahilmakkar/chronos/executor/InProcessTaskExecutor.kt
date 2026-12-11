@@ -7,6 +7,7 @@ import io.github.sahilmakkar.chronos.task.TaskResult
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.model.toJson
+import io.github.sahilmakkar.chronos.worker.ForegroundDispatcher
 import io.github.sahilmakkar.chronos.worker.InternalChronosApi
 import io.github.sahilmakkar.chronos.worker.StopReason
 import io.github.sahilmakkar.chronos.worker.WorkerRegistry
@@ -29,6 +30,7 @@ internal class InProcessTaskExecutor(
     private val db: ChronosDatabase,
     private val registry: WorkerRegistry,
     private val progressThrottleInterval: Duration = 250.milliseconds,
+    private val foregroundDispatcher: ForegroundDispatcher = ForegroundDispatcher.NoOp,
 ) : TaskExecutor {
     override suspend fun execute(
         entity: TaskEntity,
@@ -97,6 +99,11 @@ internal class InProcessTaskExecutor(
             }
         }
 
+        @OptIn(InternalChronosApi::class)
+        worker.setForegroundListener { info ->
+            foregroundDispatcher.startForeground(taskId = entity.id, info = info)
+        }
+
         return try {
             val timeout = entity.timeoutMs
             val result =
@@ -133,6 +140,10 @@ internal class InProcessTaskExecutor(
                         "error" to (e.message ?: "Execution failed"),
                     ),
             )
+        } finally {
+            withContext(NonCancellable) {
+                runCatching { foregroundDispatcher.stopForeground(taskId = entity.id) }
+            }
         }
     }
 }

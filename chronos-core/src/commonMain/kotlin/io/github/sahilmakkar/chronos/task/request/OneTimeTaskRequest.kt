@@ -43,6 +43,7 @@ public class OneTimeTaskRequest internal constructor(
     override val maxRetries: Int,
     override val tags: Set<String>,
     override val inputMerger: InputMerger = InputMerger.Overwriting,
+    override val isExpedited: Boolean = false,
 ) : TaskRequest() {
     override val isPeriodic: Boolean = false
     override val repeatInterval: Duration? = null
@@ -54,8 +55,15 @@ public class OneTimeTaskRequest internal constructor(
      */
     public class Builder(workerClass: KClass<out TaskWorker>) :
         TaskRequestBuilder<OneTimeTaskRequest, Builder>(workerClass = workerClass) {
+        private var expedited: Boolean = false
 
         override fun self(): Builder = this
+
+        /**
+         * Marks this task as expedited for immediate, quota-prioritized OS scheduling on Android 12+.
+         */
+        public fun setExpedited(expedited: Boolean = true): Builder =
+            apply { this.expedited = expedited }
 
         override fun construct(): OneTimeTaskRequest = OneTimeTaskRequest(
             id = id,
@@ -69,6 +77,7 @@ public class OneTimeTaskRequest internal constructor(
             maxRetries = maxRetries,
             tags = tags.toSet(),
             inputMerger = inputMerger,
+            isExpedited = expedited,
         )
     }
 }

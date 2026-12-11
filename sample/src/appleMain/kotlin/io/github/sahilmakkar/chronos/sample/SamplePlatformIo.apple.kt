@@ -97,3 +97,26 @@ internal actual suspend fun cleanupWorkArtifacts(prefix: String): CacheCleanupRe
         }
         CacheCleanupResult(deletedFiles = deleted, freedBytes = freed)
     }
+
+@OptIn(ExperimentalForeignApi::class)
+internal actual suspend fun downloadFileToDisk(
+    url: String,
+    fileName: String,
+    onProgress: suspend (bytesRead: Long, totalBytes: Long) -> Unit,
+): FileWriteResult {
+    val result = performHttpGet(url = url)
+    if (result.statusCode !in 200..299) {
+        error("HTTP ${result.statusCode}")
+    }
+    val total = result.body.encodeToByteArray().size.toLong()
+    onProgress(total, total)
+    return writeWorkArtifact(fileName = fileName, content = result.body)
+}
+
+@OptIn(ExperimentalForeignApi::class)
+internal actual suspend fun deleteWorkArtifact(fileName: String) {
+    withContext(Dispatchers.IO) {
+        val path = "${NSTemporaryDirectory()}chronos_sample/$fileName"
+        NSFileManager.defaultManager.removeItemAtPath(path = path, error = null)
+    }
+}

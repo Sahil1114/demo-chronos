@@ -1,2 +1,3 @@
-# Keep Android JobService invoked reflectively by the OS JobScheduler
+# Keep Android services invoked reflectively by the OS
 -keep class io.github.sahilmakkar.chronos.ChronosJobService { <init>(); }
+-keep class io.github.sahilmakkar.chronos.ChronosForegroundService { <init>(); }

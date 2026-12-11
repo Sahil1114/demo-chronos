@@ -45,7 +45,12 @@ internal fun buildAndroidChronos(
     val wakeScheduler = AndroidJobWakeScheduler(context = appContext, db = db)
     val mutationMutex = Mutex()
 
-    val taskExecutor = InProcessTaskExecutor(db = db, registry = registry)
+    val taskExecutor =
+        InProcessTaskExecutor(
+            db = db,
+            registry = registry,
+            foregroundDispatcher = AndroidForegroundDispatcher(context = appContext),
+        )
 
     val coordinator =
         TaskCoordinator(

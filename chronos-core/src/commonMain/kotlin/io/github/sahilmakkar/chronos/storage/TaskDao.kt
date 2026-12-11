@@ -525,7 +525,7 @@ internal interface TaskDao {
 
     @Query(
         """
-        SELECT id, scheduledAt, networkType, requiresCharging, requiresBatteryNotLow, requiresStorageNotLow, requiresDeviceIdle
+        SELECT id, scheduledAt, networkType, requiresCharging, requiresBatteryNotLow, requiresStorageNotLow, requiresDeviceIdle, isExpedited
         FROM tasks
         WHERE state IN (:states)
         ORDER BY scheduledAt ASC

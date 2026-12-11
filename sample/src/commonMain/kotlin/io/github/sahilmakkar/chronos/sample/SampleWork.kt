@@ -6,6 +6,7 @@ import io.github.sahilmakkar.chronos.task.TaskResult
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.worker.ChronosWorkers
+import io.github.sahilmakkar.chronos.worker.ForegroundInfo
 import io.github.sahilmakkar.chronos.worker.StopReason
 import io.github.sahilmakkar.chronos.worker.TaskWorker
 import kotlinx.coroutines.currentCoroutineContext
@@ -100,6 +101,58 @@ class FileComputeAndPersistWorker(
 }
 
 /**
+ * Streams a remote file to disk in chunks with foreground notification, percentage progress, and
+ * partial-file cleanup on cancellation/timeout.
+ */
+@RegisterWorker
+class FileDownloadWorker(
+    inputData: TaskData,
+) : TaskWorker(inputData = inputData) {
+    private val fileName = inputData.getString("fileName") ?: "chronos_download.bin"
+
+    override suspend fun doWork(): TaskResult {
+        val url = inputData.getString("url") ?: "https://httpbin.org/bytes/65536"
+        setForeground(
+            ForegroundInfo(
+                notificationId = 1002,
+                title = "Downloading $fileName",
+                message = "Starting download...",
+            ),
+        )
+        setProgress(data = taskDataOf("status" to "Connecting to $url..."))
+
+        return try {
+            val result =
+                downloadFileToDisk(url = url, fileName = fileName) { read, total ->
+                    val status =
+                        if (total > 0) {
+                            val pct = ((read * 100) / total).coerceIn(0L, 100L)
+                            "Downloading $pct% ($read / $total B)"
+                        } else {
+                            "Downloaded $read B"
+                        }
+                    setProgress(data = taskDataOf("status" to status))
+                }
+            TaskResult.Success(
+                outputData =
+                    taskDataOf(
+                        "filePath" to result.filePath,
+                        "bytesWritten" to result.bytesWritten,
+                        "message" to "Downloaded ${result.bytesWritten}B -> $fileName",
+                    ),
+            )
+        } catch (e: Exception) {
+            setProgress(data = taskDataOf("status" to "Download failed (${e.message}); retrying"))
+            TaskResult.Retry
+        }
+    }
+
+    override suspend fun onStopped(reason: StopReason) {
+        deleteWorkArtifact(fileName = "$fileName.part")
+    }
+}
+
+/**
  * Cleans up persisted sample cache artifacts from disk (ideal for periodic maintenance).
  */
 @RegisterWorker
@@ -131,6 +184,13 @@ class LongRunningSyncWorker(
     private val totalSteps = inputData.getInt("steps", 8)
 
     override suspend fun doWork(): TaskResult {
+        setForeground(
+            ForegroundInfo(
+                notificationId = 1001,
+                title = "Chronos Sync",
+                message = "Syncing $totalSteps batches in foreground...",
+            ),
+        )
         val report = StringBuilder()
         for (step in 1..totalSteps) {
             currentCoroutineContext().ensureActive()

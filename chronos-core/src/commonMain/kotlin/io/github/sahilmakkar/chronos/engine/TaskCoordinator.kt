@@ -202,6 +202,7 @@ internal class TaskCoordinator(
                             context(dao, clock) {
                                 handleTaskResult(entity = runningEntity, result = result)
                             }
+                            wakeScheduler?.scheduleNextWake()
                         } catch (e: CancellationException) {
                             withContext(NonCancellable) {
                                 val current = dao.getTask(id = runningEntity.id)
@@ -212,6 +213,7 @@ internal class TaskCoordinator(
                                         propagateCompletion(completedTaskId = runningEntity.id)
                                     }
                                 }
+                                runCatching { wakeScheduler?.scheduleNextWake() }
                             }
                             throw e
                         } catch (e: Exception) {
@@ -225,6 +227,7 @@ internal class TaskCoordinator(
                             context(dao, clock) {
                                 handleTaskResult(entity = runningEntity, result = failureResult)
                             }
+                            wakeScheduler?.scheduleNextWake()
                         }
                     }
 

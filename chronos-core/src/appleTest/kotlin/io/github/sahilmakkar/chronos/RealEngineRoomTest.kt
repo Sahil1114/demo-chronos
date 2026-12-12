@@ -11,6 +11,7 @@ import io.github.sahilmakkar.chronos.port.ConstraintVerifier
 import io.github.sahilmakkar.chronos.scheduler.ChronosTaskCanceller
 import io.github.sahilmakkar.chronos.scheduler.ChronosTaskEnqueuer
 import io.github.sahilmakkar.chronos.scheduler.IosWakeScheduler
+import io.github.sahilmakkar.chronos.scheduler.WakeScheduler
 import io.github.sahilmakkar.chronos.scheduler.effectiveWakeAtMs
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
 import io.github.sahilmakkar.chronos.storage.RoomTaskStore
@@ -22,6 +23,7 @@ import io.github.sahilmakkar.chronos.task.constraints.EnvironmentConstraints
 import io.github.sahilmakkar.chronos.task.constraints.TimeWindow
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
+import io.github.sahilmakkar.chronos.task.policy.BackoffPolicy
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
 import io.github.sahilmakkar.chronos.task.request.PeriodicTaskRequest
@@ -37,6 +39,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -46,6 +50,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 private class BlockingGateWorker(
@@ -68,6 +73,27 @@ private class FastRoomWorker(
         onRan()
         return TaskResult.Success(taskDataOf("fast" to true))
     }
+}
+
+private class RetryingRoomWorker(
+    inputData: TaskData,
+) : TaskWorker(inputData) {
+    override suspend fun doWork(): TaskResult = TaskResult.Retry
+}
+
+private class FakeWakeScheduler(
+    private val db: ChronosDatabase,
+) : WakeScheduler {
+    val scheduledSnapshots = MutableStateFlow<List<List<Pair<String, Long>>>>(emptyList())
+
+    override suspend fun scheduleNextWake() {
+        val candidates =
+            db.taskDao().getWakeCandidates(listOf(TaskState.ENQUEUED, TaskState.RETRYING))
+                .map { it.id to it.scheduledAt }
+        scheduledSnapshots.value = scheduledSnapshots.value + listOf(candidates)
+    }
+
+    override fun cancelWake() {}
 }
 
 class RealEngineRoomTest {
@@ -462,6 +488,70 @@ class RealEngineRoomTest {
                 assertEquals(TaskState.RUNNING, db.taskDao().getTask(unrelatedRunning.id)?.state)
             } finally {
                 wakeRelease.complete(Unit)
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun testIssue1DispatchedPeriodicAndRetryingTasksScheduleNextWakeAfterCompletion() =
+        runBlocking {
+            val db = createInMemoryDb()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val fakeWake = FakeWakeScheduler(db = db)
+                val registry =
+                    WorkerRegistry().apply {
+                        register(FastRoomWorker::class.qualifiedName!!) { FastRoomWorker(it) {} }
+                        register(RetryingRoomWorker::class.qualifiedName!!) { RetryingRoomWorker(it) }
+                    }
+                val clock = FakeClock(1_000L)
+                val coordinator =
+                    TaskCoordinator(
+                        db = db,
+                        taskExecutor = InProcessTaskExecutor(db = db, registry = registry),
+                        constraintProvider = ConstraintVerifier { true },
+                        clock = clock,
+                        wakeScheduler = fakeWake,
+                        workerScope = scope,
+                    )
+
+                val periodic =
+                    PeriodicTaskRequest
+                        .Builder(FastRoomWorker::class, repeatInterval = 15.minutes)
+                        .build()
+                db.taskDao().insertTask(periodic.toEntity(scheduledAt = 1_000L))
+
+                coordinator.dispatchPendingTasks()
+
+                withTimeout(2_000) {
+                    fakeWake.scheduledSnapshots.first { snapshots ->
+                        snapshots.any { entries ->
+                            entries.any { (id, scheduledAt) -> id == periodic.id && scheduledAt > 1_000L }
+                        }
+                    }
+                }
+
+                db.taskDao().deleteAllTasks()
+
+                val retrying =
+                    OneTimeTaskRequest
+                        .Builder(RetryingRoomWorker::class)
+                        .setBackoffCriteria(BackoffPolicy.LINEAR, initialDelay = 10.seconds, maxRetries = 2)
+                        .build()
+                db.taskDao().insertTask(retrying.toEntity(scheduledAt = 1_000L))
+
+                coordinator.dispatchPendingTasks()
+
+                withTimeout(2_000) {
+                    fakeWake.scheduledSnapshots.first { snapshots ->
+                        snapshots.any { entries ->
+                            entries.any { (id, scheduledAt) -> id == retrying.id && scheduledAt > 1_000L }
+                        }
+                    }
+                }
+                assertEquals(TaskState.RETRYING, db.taskDao().getTask(retrying.id)?.state)
+            } finally {
                 scope.cancel()
                 db.close()
             }

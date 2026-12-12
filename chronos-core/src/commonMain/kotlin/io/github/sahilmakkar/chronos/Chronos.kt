@@ -1,5 +1,6 @@
 package io.github.sahilmakkar.chronos
 
+import io.github.sahilmakkar.chronos.engine.ChronosEngine
 import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.model.TaskInfo
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
@@ -157,7 +158,12 @@ public fun Chronos.graph(request: TaskRequest): TaskGraph = TaskGraph.of(request
 /**
  * Suspends until the task with [id] reaches a terminal state, returning its [TaskInfo] or `null`.
  */
-public suspend fun Chronos.awaitTask(id: String): TaskInfo? = observeTask(id = id).first { info -> info == null || info.isFinished }
+public suspend fun Chronos.awaitTask(id: String): TaskInfo? {
+    if (this is ChronosEngine) {
+        awaitPendingMutations()
+    }
+    return observeTask(id = id).first { info -> info == null || info.isFinished }
+}
 
 /**
  * Creates a parallel-root [TaskGraph] starting with [requests].

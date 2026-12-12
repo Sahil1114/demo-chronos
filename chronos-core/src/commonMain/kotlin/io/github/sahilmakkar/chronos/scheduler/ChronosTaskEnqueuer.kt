@@ -14,7 +14,9 @@ import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
 import io.github.sahilmakkar.chronos.task.request.PeriodicTaskRequest
 import io.github.sahilmakkar.chronos.task.request.TaskRequest
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -32,12 +34,61 @@ internal class ChronosTaskEnqueuer(
     private val wakeScheduler: WakeScheduler? = null,
     private val mutationMutex: Mutex = Mutex(),
 ) : TaskEnqueuer {
+    private val pendingJobsMutex = Mutex()
+    private val pendingInserts = HashSet<CompletableDeferred<Unit>>()
+
+    private fun launchTracked(block: suspend (onPersisted: () -> Unit) -> Unit) {
+        val persisted = CompletableDeferred<Unit>()
+        if (pendingJobsMutex.tryLock()) {
+            pendingInserts.add(persisted)
+            pendingJobsMutex.unlock()
+            persisted.invokeOnCompletion {
+                if (pendingJobsMutex.tryLock()) {
+                    pendingInserts.remove(persisted)
+                    pendingJobsMutex.unlock()
+                }
+            }
+        } else {
+            val trackerJob =
+                coroutineScope.launch {
+                    pendingJobsMutex.withLock { pendingInserts.add(persisted) }
+                }
+            persisted.invokeOnCompletion {
+                coroutineScope.launch {
+                    trackerJob.join()
+                    pendingJobsMutex.withLock { pendingInserts.remove(persisted) }
+                }
+            }
+        }
+        val job =
+            coroutineScope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    block { persisted.complete(Unit) }
+                } finally {
+                    persisted.complete(Unit)
+                }
+            }
+        job.start()
+    }
+
+    override suspend fun awaitPendingMutations() {
+        while (true) {
+            val snapshot =
+                pendingJobsMutex.withLock {
+                    pendingInserts.removeAll { it.isCompleted }
+                    pendingInserts.toList()
+                }
+            if (snapshot.isEmpty()) return
+            snapshot.forEach { it.await() }
+        }
+    }
+
     override fun enqueueTask(
         name: String,
         policy: ExistingTaskPolicy,
         request: OneTimeTaskRequest,
     ) {
-        coroutineScope.launch {
+        launchTracked { onPersisted ->
             var shouldRun = false
             mutationMutex.withLock {
                 val dao = db.taskDao()
@@ -108,6 +159,7 @@ internal class ChronosTaskEnqueuer(
                 wakeScheduler?.scheduleNextWake()
                 shouldRun = true
             }
+            onPersisted()
             if (shouldRun) {
                 coordinator.runPendingTasks()
             }
@@ -122,7 +174,7 @@ internal class ChronosTaskEnqueuer(
         require(value = policy != ExistingTaskPolicy.APPEND && policy != ExistingTaskPolicy.APPEND_OR_REPLACE) {
             "$policy policy is not supported for periodic work."
         }
-        coroutineScope.launch {
+        launchTracked { onPersisted ->
             var shouldRun = false
             mutationMutex.withLock {
                 val dao = db.taskDao()
@@ -152,6 +204,7 @@ internal class ChronosTaskEnqueuer(
                 wakeScheduler?.scheduleNextWake()
                 shouldRun = true
             }
+            onPersisted()
             if (shouldRun) {
                 coordinator.runPendingTasks()
             }
@@ -160,11 +213,12 @@ internal class ChronosTaskEnqueuer(
 
     override fun enqueue(graph: TaskGraph) {
         if (graph.isEmpty()) return
-        coroutineScope.launch {
+        launchTracked { onPersisted ->
             mutationMutex.withLock {
                 insertGraph(graph = graph, uniqueName = null)
                 wakeScheduler?.scheduleNextWake()
             }
+            onPersisted()
             coordinator.runPendingTasks()
         }
     }
@@ -175,7 +229,7 @@ internal class ChronosTaskEnqueuer(
         graph: TaskGraph,
     ) {
         if (graph.isEmpty()) return
-        coroutineScope.launch {
+        launchTracked { onPersisted ->
             var shouldRun = false
             mutationMutex.withLock {
                 val dao = db.taskDao()
@@ -229,6 +283,7 @@ internal class ChronosTaskEnqueuer(
                 wakeScheduler?.scheduleNextWake()
                 shouldRun = true
             }
+            onPersisted()
             if (shouldRun) {
                 coordinator.runPendingTasks()
             }

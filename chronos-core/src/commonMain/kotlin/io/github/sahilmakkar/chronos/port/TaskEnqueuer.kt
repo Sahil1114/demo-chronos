@@ -28,4 +28,6 @@ internal interface TaskEnqueuer {
         policy: ExistingTaskPolicy,
         graph: TaskGraph,
     )
+
+    suspend fun awaitPendingMutations() {}
 }

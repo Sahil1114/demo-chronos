@@ -91,6 +91,8 @@ internal class ChronosEngine(
 
     override suspend fun pruneFinishedTasks(): Int = taskStore.pruneFinishedTasks()
 
+    internal suspend fun awaitPendingMutations() = enqueuer.awaitPendingMutations()
+
     override suspend fun runPendingTasksNow() {
         val executed = coordinator.runPendingTasks()
         if (executed == 0) {

@@ -2,12 +2,18 @@ package io.github.sahilmakkar.chronos
 
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import io.github.sahilmakkar.chronos.engine.ChronosEngine
+import io.github.sahilmakkar.chronos.engine.Daemon
 import io.github.sahilmakkar.chronos.engine.DueTimeLoop
 import io.github.sahilmakkar.chronos.engine.TaskCoordinator
 import io.github.sahilmakkar.chronos.executor.InProcessTaskExecutor
 import io.github.sahilmakkar.chronos.port.ConstraintVerifier
+import io.github.sahilmakkar.chronos.scheduler.ChronosTaskCanceller
+import io.github.sahilmakkar.chronos.scheduler.ChronosTaskEnqueuer
+import io.github.sahilmakkar.chronos.scheduler.IosWakeScheduler
 import io.github.sahilmakkar.chronos.scheduler.effectiveWakeAtMs
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
+import io.github.sahilmakkar.chronos.storage.RoomTaskStore
 import io.github.sahilmakkar.chronos.storage.TaskDependencyEntity
 import io.github.sahilmakkar.chronos.storage.mapper.toEntity
 import io.github.sahilmakkar.chronos.task.TaskResult
@@ -16,6 +22,7 @@ import io.github.sahilmakkar.chronos.task.constraints.EnvironmentConstraints
 import io.github.sahilmakkar.chronos.task.constraints.TimeWindow
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
+import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
 import io.github.sahilmakkar.chronos.testing.FakeClock
 import io.github.sahilmakkar.chronos.worker.TaskWorker
@@ -240,6 +247,58 @@ class RealEngineRoomTest {
                 assertEquals(expectedOpen, candidate.effectiveWakeAtMs(now))
             } finally {
                 db.close()
+            }
+        }
+
+    @Test
+    fun testIssue4AwaitTaskWaitsForAsyncEnqueue() =
+        runBlocking {
+            val db = createInMemoryDb()
+            val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val registry =
+                WorkerRegistry().apply {
+                    register(FastRoomWorker::class.qualifiedName!!) { FastRoomWorker(it) {} }
+                }
+            val coordinator =
+                TaskCoordinator(
+                    db = db,
+                    taskExecutor = InProcessTaskExecutor(db = db, registry = registry),
+                    constraintProvider = ConstraintVerifier { true },
+                    workerScope = engineScope,
+                )
+            val wakeScheduler =
+                IosWakeScheduler(
+                    db = db,
+                    coroutineScope = engineScope,
+                    onWake = { coordinator.runPendingTasks() },
+                    onExpired = { coordinator.sweepOrphans() },
+                )
+            val enqueuer =
+                ChronosTaskEnqueuer(
+                    db = db,
+                    coroutineScope = engineScope,
+                    coordinator = coordinator,
+                    wakeScheduler = wakeScheduler,
+                )
+            val engine =
+                ChronosEngine(
+                    registry = registry,
+                    coroutineScope = engineScope,
+                    coordinator = coordinator,
+                    daemon = Daemon(coroutineScope = engineScope, coordinator = coordinator, db = db, scheduler = wakeScheduler),
+                    enqueuer = enqueuer,
+                    canceller = ChronosTaskCanceller(db = db, coroutineScope = engineScope, coordinator = coordinator),
+                    taskStore = RoomTaskStore(dao = db.taskDao()),
+                    onClose = { db.close() },
+                    wakeScheduler = wakeScheduler,
+                )
+            try {
+                val req = OneTimeTaskRequest.Builder(FastRoomWorker::class).build()
+                engine.enqueueTask("immediate", ExistingTaskPolicy.REPLACE, req)
+                val info = withTimeout(5_000) { engine.awaitTask(req.id) }
+                assertEquals(TaskState.SUCCEEDED, info?.state)
+            } finally {
+                engine.closeAndAwait()
             }
         }
 }

@@ -14,6 +14,7 @@ import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
 import io.github.sahilmakkar.chronos.task.request.PeriodicTaskRequest
 import io.github.sahilmakkar.chronos.task.request.TaskRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -33,6 +34,7 @@ internal class ChronosTaskEnqueuer(
     private val onEnqueued: ((TaskRequest) -> Unit)? = null,
     private val wakeScheduler: WakeScheduler? = null,
     private val mutationMutex: Mutex = Mutex(),
+    private val onError: ((Throwable) -> Unit)? = null,
 ) : TaskEnqueuer {
     private val pendingJobsMutex = Mutex()
     private val pendingInserts = HashSet<CompletableDeferred<Unit>>()
@@ -64,6 +66,10 @@ internal class ChronosTaskEnqueuer(
             coroutineScope.launch(start = CoroutineStart.LAZY) {
                 try {
                     block { persisted.complete(Unit) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    onError?.invoke(t)
                 } finally {
                     persisted.complete(Unit)
                 }

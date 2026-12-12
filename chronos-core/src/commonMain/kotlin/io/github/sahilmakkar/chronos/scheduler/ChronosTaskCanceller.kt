@@ -3,6 +3,7 @@ package io.github.sahilmakkar.chronos.scheduler
 import io.github.sahilmakkar.chronos.engine.TaskCoordinator
 import io.github.sahilmakkar.chronos.port.TaskCanceller
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -22,10 +23,23 @@ internal class ChronosTaskCanceller(
     private val onCancelAll: (() -> Unit)? = null,
     private val wakeScheduler: WakeScheduler? = null,
     private val mutationMutex: Mutex = Mutex(),
+    private val onError: ((Throwable) -> Unit)? = null,
 ) : TaskCanceller {
+    private fun launchSafely(block: suspend () -> Unit) {
+        coroutineScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                onError?.invoke(t)
+            }
+        }
+    }
+
     override fun cancelTaskById(id: String) {
         onCancelById?.invoke(id)
-        coroutineScope.launch {
+        launchSafely {
             mutationMutex.withLock {
                 val nowMs = clock.now().toEpochMilliseconds()
                 val updated = db.taskDao().cancelTaskIfActive(id = id, finishedAt = nowMs)
@@ -40,7 +54,7 @@ internal class ChronosTaskCanceller(
 
     override fun cancelTaskByTag(tag: String) {
         onCancelByTag?.invoke(tag)
-        coroutineScope.launch {
+        launchSafely {
             mutationMutex.withLock {
                 val nowMs = clock.now().toEpochMilliseconds()
                 val visited = mutableSetOf<String>()
@@ -57,7 +71,7 @@ internal class ChronosTaskCanceller(
     }
 
     override fun cancelTaskByName(name: String) {
-        coroutineScope.launch {
+        launchSafely {
             mutationMutex.withLock {
                 val nowMs = clock.now().toEpochMilliseconds()
                 val visited = mutableSetOf<String>()
@@ -75,7 +89,7 @@ internal class ChronosTaskCanceller(
 
     override fun cancelAllTasks() {
         onCancelAll?.invoke()
-        coroutineScope.launch {
+        launchSafely {
             mutationMutex.withLock {
                 val nowMs = clock.now().toEpochMilliseconds()
                 db.taskDao().cancelAllActiveTasks(finishedAt = nowMs)

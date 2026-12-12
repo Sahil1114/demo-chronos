@@ -357,12 +357,18 @@ internal interface TaskDao {
     )
 
     /**
-     * Deletes all terminal tasks (SUCCEEDED, FAILED, CANCELLED). Cascading foreign keys prune tags and edges.
+     * Deletes terminal tasks (SUCCEEDED, FAILED, CANCELLED) that have no active downstream dependents.
      */
     @Query(
         """
         DELETE FROM tasks
         WHERE state IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
+          AND NOT EXISTS (
+              SELECT 1 FROM task_dependencies d
+              INNER JOIN tasks c ON c.id = d.childTaskId
+              WHERE d.parentTaskId = tasks.id
+                AND c.state IN ('ENQUEUED', 'RUNNING', 'RETRYING')
+          )
         """,
     )
     suspend fun deleteFinishedTasks(): Int
@@ -373,6 +379,12 @@ internal interface TaskDao {
         WHERE state IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
           AND finishedAt IS NOT NULL
           AND finishedAt < :cutoffMs
+          AND NOT EXISTS (
+              SELECT 1 FROM task_dependencies d
+              INNER JOIN tasks c ON c.id = d.childTaskId
+              WHERE d.parentTaskId = tasks.id
+                AND c.state IN ('ENQUEUED', 'RUNNING', 'RETRYING')
+          )
         """,
     )
     suspend fun deleteFinishedTasksOlderThan(cutoffMs: Long): Int

@@ -571,6 +571,15 @@ internal interface TaskDao {
     )
     fun observeNextDueAt(states: List<TaskState>): Flow<Long?>
 
+    @Query(
+        """
+        SELECT DISTINCT scheduledAt FROM tasks
+        WHERE state IN (:states)
+        ORDER BY scheduledAt ASC
+        """,
+    )
+    fun observePendingScheduledTimes(states: List<TaskState>): Flow<List<Long>>
+
     /**
      * Retrieves the single earliest due task in any of [states].
      */

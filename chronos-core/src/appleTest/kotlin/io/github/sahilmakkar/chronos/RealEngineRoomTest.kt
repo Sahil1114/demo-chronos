@@ -2,14 +2,15 @@ package io.github.sahilmakkar.chronos
 
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import io.github.sahilmakkar.chronos.engine.DueTimeLoop
 import io.github.sahilmakkar.chronos.engine.TaskCoordinator
 import io.github.sahilmakkar.chronos.executor.InProcessTaskExecutor
 import io.github.sahilmakkar.chronos.port.ConstraintVerifier
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
-import io.github.sahilmakkar.chronos.storage.TaskEntity
 import io.github.sahilmakkar.chronos.storage.mapper.toEntity
 import io.github.sahilmakkar.chronos.task.TaskResult
 import io.github.sahilmakkar.chronos.task.TaskState
+import io.github.sahilmakkar.chronos.task.constraints.EnvironmentConstraints
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
@@ -17,14 +18,21 @@ import io.github.sahilmakkar.chronos.testing.FakeClock
 import io.github.sahilmakkar.chronos.worker.TaskWorker
 import io.github.sahilmakkar.chronos.worker.WorkerRegistry
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 
 private class BlockingGateWorker(
     inputData: TaskData,
@@ -116,6 +124,62 @@ class RealEngineRoomTest {
             } finally {
                 slowRelease.complete(Unit)
                 runCatching { slowPass?.await() }
+                db.close()
+            }
+        }
+
+    @Test
+    fun testIssue2DueTimeLoopWakesForFutureTaskWhenOverdueTaskIsBlocked() =
+        runBlocking {
+            val db = createInMemoryDb()
+            val loopScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val loop =
+                DueTimeLoop(
+                    db = db,
+                    coordinator =
+                        TaskCoordinator(
+                            db = db,
+                            taskExecutor =
+                                InProcessTaskExecutor(
+                                    db = db,
+                                    registry =
+                                        WorkerRegistry().apply {
+                                            register(FastRoomWorker::class.qualifiedName!!) {
+                                                FastRoomWorker(it) {}
+                                            }
+                                        },
+                                ),
+                            constraintProvider = ConstraintVerifier { entity -> !entity.requiresCharging },
+                            clock = Clock.System,
+                            workerScope = loopScope,
+                        ),
+                    clock = Clock.System,
+                    blockedRecheckInterval = 5.minutes,
+                )
+            try {
+                val nowMs = Clock.System.now().toEpochMilliseconds()
+                val blockedReq =
+                    OneTimeTaskRequest
+                        .Builder(FastRoomWorker::class)
+                        .setConstraints(EnvironmentConstraints(requiresCharging = true))
+                        .build()
+                db.taskDao().insertTask(blockedReq.toEntity(scheduledAt = nowMs - 10_000L))
+
+                loop.start(coroutineScope = loopScope)
+                delay(200)
+
+                val delayedReq = OneTimeTaskRequest.Builder(FastRoomWorker::class).build()
+                db.taskDao().insertTask(delayedReq.toEntity(scheduledAt = Clock.System.now().toEpochMilliseconds() + 250L))
+
+                withTimeout(2_000) {
+                    while (db.taskDao().getTask(delayedReq.id)?.state != TaskState.SUCCEEDED) {
+                        delay(50)
+                    }
+                }
+                assertEquals(TaskState.ENQUEUED, db.taskDao().getTask(blockedReq.id)?.state)
+            } finally {
+                loop.stopAndJoin()
+                loopScope.cancel()
                 db.close()
             }
         }

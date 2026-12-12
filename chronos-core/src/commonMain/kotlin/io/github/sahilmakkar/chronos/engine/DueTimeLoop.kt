@@ -16,9 +16,6 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-/**
- * Reactive event loop that observes the earliest scheduled execution time and triggers dispatch passes.
- */
 internal class DueTimeLoop(
     private val db: ChronosDatabase,
     private val coordinator: TaskCoordinator,
@@ -53,18 +50,28 @@ internal class DueTimeLoop(
             }
 
             try {
-                db.taskDao().observeNextDueAt(states = states).distinctUntilChanged().collectLatest { nextDueAt ->
-                    if (nextDueAt == null) return@collectLatest
-
-                    val nowMs = clock.now().toEpochMilliseconds()
-                    val delayMs = nextDueAt - nowMs
-                    if (delayMs > 0) {
-                        delay(timeMillis = delayMs)
-                    }
+                db.taskDao().observePendingScheduledTimes(states = states).distinctUntilChanged().collectLatest { scheduledTimes ->
+                    if (scheduledTimes.isEmpty()) return@collectLatest
 
                     while (isActive) {
-                        channel.send(Unit)
-                        delay(duration = blockedRecheckInterval)
+                        val nowMs = clock.now().toEpochMilliseconds()
+                        val hasDue = scheduledTimes.any { it <= nowMs }
+                        if (hasDue) {
+                            channel.send(Unit)
+                        }
+                        val nextFuture = scheduledTimes.firstOrNull { it > nowMs }
+                        val waitMs =
+                            when {
+                                nextFuture != null && hasDue ->
+                                    minOf(nextFuture - nowMs, blockedRecheckInterval.inWholeMilliseconds)
+
+                                nextFuture != null -> nextFuture - nowMs
+
+                                else -> blockedRecheckInterval.inWholeMilliseconds
+                            }
+                        if (waitMs > 0) {
+                            delay(timeMillis = waitMs)
+                        }
                     }
                 }
             } catch (e: CancellationException) {

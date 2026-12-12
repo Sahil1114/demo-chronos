@@ -12,7 +12,6 @@ internal actual fun createRoomDatabase(support: PlatformSupport): ChronosDatabas
         context = context,
         name = dbFile.absolutePath,
     ).setDriver(driver = BundledSQLiteDriver())
-        .fallbackToDestructiveMigration(dropAllTables = true)
         .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
         .setQueryCoroutineContext(context = Dispatchers.IO)
         .build()

@@ -619,4 +619,57 @@ class RealEngineRoomTest {
                 db.close()
             }
         }
+
+    @Test
+    fun testCancellationDuringScheduleNextWakeKeepsSucceededState() =
+        runBlocking {
+            val db = createInMemoryDb()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val wakeEntered = CompletableDeferred<Unit>()
+            val wakeRelease = CompletableDeferred<Unit>()
+            val registry =
+                WorkerRegistry().apply {
+                    register(FastRoomWorker::class.qualifiedName!!) { FastRoomWorker(it) {} }
+                }
+            val req = OneTimeTaskRequest.Builder(FastRoomWorker::class).build()
+            val suspendingWake =
+                object : WakeScheduler {
+                    private var blockedOnce = false
+
+                    override suspend fun scheduleNextWake() {
+                        if (!blockedOnce && db.taskDao().getTask(req.id)?.state == TaskState.SUCCEEDED) {
+                            blockedOnce = true
+                            wakeEntered.complete(Unit)
+                            wakeRelease.await()
+                        }
+                    }
+
+                    override fun cancelWake() {}
+                }
+            val coordinator =
+                TaskCoordinator(
+                    db = db,
+                    taskExecutor = InProcessTaskExecutor(db = db, registry = registry),
+                    constraintProvider = ConstraintVerifier { true },
+                    clock = FakeClock(1_000L),
+                    wakeScheduler = suspendingWake,
+                    workerScope = scope,
+                )
+            try {
+                db.taskDao().insertTask(req.toEntity(scheduledAt = 1_000L))
+                val job =
+                    scope.launch {
+                        coordinator.runPendingTasks()
+                    }
+                withTimeout(2_000) { wakeEntered.await() }
+                job.cancel()
+                withTimeout(2_000) { job.join() }
+
+                assertEquals(TaskState.SUCCEEDED, db.taskDao().getTask(req.id)?.state)
+            } finally {
+                wakeRelease.complete(Unit)
+                scope.cancel()
+                db.close()
+            }
+        }
 }

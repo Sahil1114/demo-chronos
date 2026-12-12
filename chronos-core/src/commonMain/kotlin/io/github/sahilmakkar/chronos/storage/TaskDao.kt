@@ -155,7 +155,7 @@ internal interface TaskDao {
         SET state = 'ENQUEUED',
             runAttemptCount = CASE WHEN runAttemptCount > 0 THEN runAttemptCount - 1 ELSE 0 END
         WHERE id = :id
-          AND state != 'CANCELLED'
+          AND state = 'RUNNING'
         """,
     )
     suspend fun resetInterruptedTask(id: String): Int

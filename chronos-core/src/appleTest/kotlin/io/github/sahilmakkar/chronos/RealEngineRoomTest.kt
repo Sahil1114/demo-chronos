@@ -37,6 +37,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
@@ -346,7 +347,6 @@ class RealEngineRoomTest {
                     db = db,
                     coroutineScope = engineScope,
                     onWake = { coordinator.runPendingTasks() },
-                    onExpired = { coordinator.sweepOrphans() },
                 )
             val enqueuer =
                 ChronosTaskEnqueuer(
@@ -411,6 +411,58 @@ class RealEngineRoomTest {
                 )
                 assertEquals(TaskState.CANCELLED, dao.getTask(oneTime.id)?.state)
             } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun testIssue2IosExpiryDoesNotResetUnrelatedRunningTasks() =
+        runBlocking {
+            val db = createInMemoryDb()
+            val wakeStarted = CompletableDeferred<Unit>()
+            val wakeRelease = CompletableDeferred<Unit>()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val registry =
+                    WorkerRegistry().apply {
+                        register(BlockingGateWorker::class.qualifiedName!!) {
+                            BlockingGateWorker(it, wakeStarted, wakeRelease)
+                        }
+                    }
+                val coordinator =
+                    TaskCoordinator(
+                        db = db,
+                        taskExecutor = InProcessTaskExecutor(db = db, registry = registry),
+                        constraintProvider = ConstraintVerifier { true },
+                        clock = FakeClock(1_000L),
+                        workerScope = scope,
+                    )
+
+                coordinator.performStartupRecovery()
+
+                val unrelatedRunning = OneTimeTaskRequest.Builder(BlockingGateWorker::class).build()
+                db.taskDao().insertTask(unrelatedRunning.toEntity(scheduledAt = 1_000L).copy(state = TaskState.RUNNING))
+
+                val wakeTask = OneTimeTaskRequest.Builder(BlockingGateWorker::class).build()
+                db.taskDao().insertTask(wakeTask.toEntity(scheduledAt = 1_000L))
+
+                val wakeScheduler =
+                    IosWakeScheduler(
+                        db = db,
+                        coroutineScope = scope,
+                        onWake = { coordinator.runPendingTasks() },
+                    )
+                val wakeJob = scope.launch { coordinator.runPendingTasks() }
+                withTimeout(2_000) { wakeStarted.await() }
+                wakeJob.cancel()
+                wakeJob.join()
+                wakeScheduler.cancelWake()
+
+                assertEquals(TaskState.ENQUEUED, db.taskDao().getTask(wakeTask.id)?.state)
+                assertEquals(TaskState.RUNNING, db.taskDao().getTask(unrelatedRunning.id)?.state)
+            } finally {
+                wakeRelease.complete(Unit)
+                scope.cancel()
                 db.close()
             }
         }

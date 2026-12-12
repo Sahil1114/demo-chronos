@@ -35,7 +35,6 @@ internal class IosWakeScheduler(
     private val db: ChronosDatabase,
     private val coroutineScope: CoroutineScope,
     private val onWake: suspend () -> Unit,
-    private val onExpired: suspend () -> Unit,
     private val clock: Clock = Clock.System,
 ) : WakeScheduler {
     fun register() {
@@ -174,7 +173,6 @@ internal class IosWakeScheduler(
                     onWake()
                     succeeded = true
                 } catch (e: CancellationException) {
-                    withContext(NonCancellable) { onExpired() }
                     throw e
                 } catch (e: Throwable) {
                     println("Chronos: background wake pass failed: ${e.message}")

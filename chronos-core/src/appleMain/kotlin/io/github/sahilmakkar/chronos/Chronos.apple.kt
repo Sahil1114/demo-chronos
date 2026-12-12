@@ -57,7 +57,6 @@ internal fun buildIosChronos(
             db = db,
             coroutineScope = coroutineScope,
             onWake = { coordinator.runPendingTasks() },
-            onExpired = { coordinator.sweepOrphans() },
         )
 
     coordinator =

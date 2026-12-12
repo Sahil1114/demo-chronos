@@ -60,6 +60,7 @@ internal fun buildAndroidChronos(
             maxConcurrentTasks = config.maxConcurrentTasks,
             wakeScheduler = wakeScheduler,
             autoPruneFinishedAfterMs = config.autoPruneFinishedAfter?.inWholeMilliseconds,
+            workerScope = coroutineScope,
         )
 
     val daemon = Daemon(coroutineScope = coroutineScope, coordinator = coordinator, db = db, context = appContext)

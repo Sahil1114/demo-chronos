@@ -1,0 +1,122 @@
+package io.github.sahilmakkar.chronos
+
+import androidx.room3.Room
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import io.github.sahilmakkar.chronos.engine.TaskCoordinator
+import io.github.sahilmakkar.chronos.executor.InProcessTaskExecutor
+import io.github.sahilmakkar.chronos.port.ConstraintVerifier
+import io.github.sahilmakkar.chronos.storage.ChronosDatabase
+import io.github.sahilmakkar.chronos.storage.TaskEntity
+import io.github.sahilmakkar.chronos.storage.mapper.toEntity
+import io.github.sahilmakkar.chronos.task.TaskResult
+import io.github.sahilmakkar.chronos.task.TaskState
+import io.github.sahilmakkar.chronos.task.model.TaskData
+import io.github.sahilmakkar.chronos.task.model.taskDataOf
+import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
+import io.github.sahilmakkar.chronos.testing.FakeClock
+import io.github.sahilmakkar.chronos.worker.TaskWorker
+import io.github.sahilmakkar.chronos.worker.WorkerRegistry
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+private class BlockingGateWorker(
+    inputData: TaskData,
+    private val started: CompletableDeferred<Unit>,
+    private val release: CompletableDeferred<Unit>,
+) : TaskWorker(inputData) {
+    override suspend fun doWork(): TaskResult {
+        started.complete(Unit)
+        release.await()
+        return TaskResult.Success()
+    }
+}
+
+private class FastRoomWorker(
+    inputData: TaskData,
+    private val onRan: () -> Unit,
+) : TaskWorker(inputData) {
+    override suspend fun doWork(): TaskResult {
+        onRan()
+        return TaskResult.Success(taskDataOf("fast" to true))
+    }
+}
+
+class RealEngineRoomTest {
+    private fun createInMemoryDb(): ChronosDatabase =
+        Room
+            .inMemoryDatabaseBuilder<ChronosDatabase>()
+            .setDriver(BundledSQLiteDriver())
+            .setQueryCoroutineContext(Dispatchers.IO)
+            .build()
+
+    @Test
+    fun testIssue1NewDueTaskRunsOnFreeSlotWhileLongTaskIsRunning() =
+        runBlocking {
+            val db = createInMemoryDb()
+            val slowStarted = CompletableDeferred<Unit>()
+            val slowRelease = CompletableDeferred<Unit>()
+            var slowPass: kotlinx.coroutines.Deferred<Int>? = null
+            try {
+                var fastRanWhileSlowBlocked = false
+
+                val registry =
+                    WorkerRegistry().apply {
+                        register(BlockingGateWorker::class.qualifiedName!!) {
+                            BlockingGateWorker(it, slowStarted, slowRelease)
+                        }
+                        register(FastRoomWorker::class.qualifiedName!!) {
+                            FastRoomWorker(it) {
+                                fastRanWhileSlowBlocked = !slowRelease.isCompleted
+                            }
+                        }
+                    }
+
+                val clock = FakeClock(1_000L)
+                val coordinator =
+                    TaskCoordinator(
+                        db = db,
+                        taskExecutor = InProcessTaskExecutor(db = db, registry = registry),
+                        constraintProvider = ConstraintVerifier { true },
+                        clock = clock,
+                        maxConcurrentTasks = 2,
+                    )
+
+                val slowReq = OneTimeTaskRequest.Builder(BlockingGateWorker::class).build()
+                db.taskDao().insertTask(slowReq.toEntity(scheduledAt = 1_000L))
+
+                slowPass =
+                    async(Dispatchers.Default) {
+                        coordinator.runPendingTasks()
+                    }
+
+                withTimeout(5_000) { slowStarted.await() }
+
+                val fastReq = OneTimeTaskRequest.Builder(FastRoomWorker::class).build()
+                db.taskDao().insertTask(fastReq.toEntity(scheduledAt = 1_000L))
+
+                val fastExecuted =
+                    withTimeout(2_000) {
+                        coordinator.runPendingTasks()
+                    }
+
+                assertTrue(fastExecuted > 0)
+                assertTrue(fastRanWhileSlowBlocked)
+                assertEquals(TaskState.SUCCEEDED, db.taskDao().getTask(fastReq.id)?.state)
+
+                slowRelease.complete(Unit)
+                slowPass.await()
+                assertEquals(TaskState.SUCCEEDED, db.taskDao().getTask(slowReq.id)?.state)
+            } finally {
+                slowRelease.complete(Unit)
+                runCatching { slowPass?.await() }
+                db.close()
+            }
+        }
+}

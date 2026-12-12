@@ -68,6 +68,7 @@ internal fun buildIosChronos(
             maxConcurrentTasks = config.maxConcurrentTasks,
             wakeScheduler = wakeScheduler,
             autoPruneFinishedAfterMs = config.autoPruneFinishedAfter?.inWholeMilliseconds,
+            workerScope = coroutineScope,
         )
 
     daemon =

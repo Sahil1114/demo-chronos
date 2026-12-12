@@ -1,8 +1,12 @@
 package io.github.sahilmakkar.chronos.engine
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Tracks currently executing worker [Job]s by task ID so cancellations and replacements
@@ -28,6 +32,28 @@ internal class ActiveTaskRegistry {
         mutex.withLock {
             if (activeJobs[taskId] === job) {
                 activeJobs.remove(taskId)
+            }
+        }
+    }
+
+    fun unregisterAsync(
+        taskId: String,
+        job: Job,
+        scope: CoroutineScope,
+    ) {
+        if (mutex.tryLock()) {
+            try {
+                if (activeJobs[taskId] === job) {
+                    activeJobs.remove(taskId)
+                }
+            } finally {
+                mutex.unlock()
+            }
+        } else {
+            scope.launch {
+                withContext(NonCancellable) {
+                    unregister(taskId = taskId, job = job)
+                }
             }
         }
     }

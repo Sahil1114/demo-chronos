@@ -182,9 +182,10 @@ internal class TaskCoordinator(
                         runAttemptCount = entity.runAttemptCount + 1,
                     )
 
+                var bodyEntered = false
                 val job =
                     workerScope.launch(start = CoroutineStart.LAZY) {
-                        val selfJob = currentCoroutineContext()[Job]
+                        bodyEntered = true
                         try {
                             val inputData =
                                 context(dao) {
@@ -221,19 +222,30 @@ internal class TaskCoordinator(
                             context(dao, clock) {
                                 handleTaskResult(entity = runningEntity, result = failureResult)
                             }
-                        } finally {
-                            withContext(NonCancellable) {
-                                if (selfJob != null) {
-                                    activeTasks.unregister(taskId = runningEntity.id, job = selfJob)
-                                }
-                                semaphore.release()
-                                slotFreedCounter.update { it + 1 }
-                                onSlotFreed?.invoke()
-                            }
                         }
                     }
 
                 activeTasks.register(taskId = runningEntity.id, job = job)
+                job.invokeOnCompletion { cause ->
+                    if (cause != null && !bodyEntered) {
+                        workerScope.launch {
+                            withContext(NonCancellable) {
+                                val current = dao.getTask(id = runningEntity.id)
+                                if (current != null && current.state != TaskState.CANCELLED) {
+                                    dao.resetInterruptedTask(id = runningEntity.id)
+                                } else {
+                                    context(dao, clock) {
+                                        propagateCompletion(completedTaskId = runningEntity.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    activeTasks.unregisterAsync(taskId = runningEntity.id, job = job, scope = workerScope)
+                    semaphore.release()
+                    slotFreedCounter.update { it + 1 }
+                    onSlotFreed?.invoke()
+                }
                 job.start()
                 batchJobs.add(job)
             }

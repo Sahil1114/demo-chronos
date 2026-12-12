@@ -15,6 +15,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 
+/**
+ * Android [Service] hosting foreground notifications for long-running [io.github.sahilmakkar.chronos.worker.TaskWorker]s.
+ */
 public class ChronosForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 

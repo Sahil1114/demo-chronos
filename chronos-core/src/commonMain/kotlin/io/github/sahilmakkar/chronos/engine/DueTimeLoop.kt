@@ -16,6 +16,9 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
+/**
+ * Reactive event loop that observes scheduled execution times and triggers dispatch passes.
+ */
 internal class DueTimeLoop(
     private val db: ChronosDatabase,
     private val coordinator: TaskCoordinator,

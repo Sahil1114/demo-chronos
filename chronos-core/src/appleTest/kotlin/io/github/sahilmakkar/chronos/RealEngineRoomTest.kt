@@ -110,7 +110,9 @@ class RealEngineRoomTest {
             val db = createInMemoryDb()
             val slowStarted = CompletableDeferred<Unit>()
             val slowRelease = CompletableDeferred<Unit>()
-            var slowPass: kotlinx.coroutines.Deferred<Int>? = null
+            val fastDone = CompletableDeferred<Unit>()
+            var slowPass: Deferred<Int>? = null
+            var fastPass: Deferred<Int>? = null
             try {
                 var fastRanWhileSlowBlocked = false
 
@@ -122,6 +124,7 @@ class RealEngineRoomTest {
                         register(FastRoomWorker::class.qualifiedName!!) {
                             FastRoomWorker(it) {
                                 fastRanWhileSlowBlocked = !slowRelease.isCompleted
+                                fastDone.complete(Unit)
                             }
                         }
                     }
@@ -149,20 +152,22 @@ class RealEngineRoomTest {
                 val fastReq = OneTimeTaskRequest.Builder(FastRoomWorker::class).build()
                 db.taskDao().insertTask(fastReq.toEntity(scheduledAt = 1_000L))
 
-                val fastExecuted =
-                    withTimeout(2_000) {
+                fastPass =
+                    async(Dispatchers.Default) {
                         coordinator.runPendingTasks()
                     }
 
-                assertTrue(fastExecuted > 0)
+                withTimeout(2_000) { fastDone.await() }
                 assertTrue(fastRanWhileSlowBlocked)
-                assertEquals(TaskState.SUCCEEDED, db.taskDao().getTask(fastReq.id)?.state)
 
                 slowRelease.complete(Unit)
+                assertTrue(fastPass.await() > 0)
                 slowPass.await()
+                assertEquals(TaskState.SUCCEEDED, db.taskDao().getTask(fastReq.id)?.state)
                 assertEquals(TaskState.SUCCEEDED, db.taskDao().getTask(slowReq.id)?.state)
             } finally {
                 slowRelease.complete(Unit)
+                runCatching { fastPass?.await() }
                 runCatching { slowPass?.await() }
                 db.close()
             }
@@ -552,6 +557,64 @@ class RealEngineRoomTest {
                 }
                 assertEquals(TaskState.RETRYING, db.taskDao().getTask(retrying.id)?.state)
             } finally {
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun testIssue2RunPendingTasksAwaitsAlreadyRunningTasksEvenWhenBatchExecuted() =
+        runBlocking {
+            val db = createInMemoryDb()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val slowStarted = CompletableDeferred<Unit>()
+            val slowRelease = CompletableDeferred<Unit>()
+            val fastDone = CompletableDeferred<Unit>()
+            var passJob: Deferred<Int>? = null
+            try {
+                val registry =
+                    WorkerRegistry().apply {
+                        register(BlockingGateWorker::class.qualifiedName!!) {
+                            BlockingGateWorker(it, slowStarted, slowRelease)
+                        }
+                        register(FastRoomWorker::class.qualifiedName!!) {
+                            FastRoomWorker(it) { fastDone.complete(Unit) }
+                        }
+                    }
+                val coordinator =
+                    TaskCoordinator(
+                        db = db,
+                        taskExecutor = InProcessTaskExecutor(db = db, registry = registry),
+                        constraintProvider = ConstraintVerifier { true },
+                        clock = FakeClock(1_000L),
+                        maxConcurrentTasks = 2,
+                        workerScope = scope,
+                    )
+
+                val slowReq = OneTimeTaskRequest.Builder(BlockingGateWorker::class).build()
+                db.taskDao().insertTask(slowReq.toEntity(scheduledAt = 1_000L))
+                coordinator.dispatchPendingTasks()
+                withTimeout(2_000) { slowStarted.await() }
+
+                val fastReq = OneTimeTaskRequest.Builder(FastRoomWorker::class).build()
+                db.taskDao().insertTask(fastReq.toEntity(scheduledAt = 1_000L))
+
+                passJob =
+                    async(Dispatchers.Default) {
+                        coordinator.runPendingTasks()
+                    }
+
+                withTimeout(2_000) { fastDone.await() }
+                delay(50)
+                assertFalse(passJob.isCompleted)
+
+                slowRelease.complete(Unit)
+                assertEquals(1, withTimeout(2_000) { passJob.await() })
+                assertEquals(TaskState.SUCCEEDED, db.taskDao().getTask(slowReq.id)?.state)
+                assertEquals(TaskState.SUCCEEDED, db.taskDao().getTask(fastReq.id)?.state)
+            } finally {
+                slowRelease.complete(Unit)
+                runCatching { passJob?.await() }
                 scope.cancel()
                 db.close()
             }

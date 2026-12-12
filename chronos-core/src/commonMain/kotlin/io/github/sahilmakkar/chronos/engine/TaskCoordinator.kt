@@ -67,10 +67,6 @@ internal class TaskCoordinator(
         }
     }
 
-    suspend fun sweepOrphans() {
-        db.taskDao().resetRunningTasksToEnqueued()
-    }
-
     suspend fun sweepChainRecovery() {
         val dao = db.taskDao()
         context(dao, clock) {
@@ -115,9 +111,7 @@ internal class TaskCoordinator(
                 }
                 trackedJobs.removeAll { it.isCompleted }
             }
-            if (totalExecuted == 0) {
-                activeTasks.awaitAll()
-            }
+            activeTasks.awaitAll()
         } catch (e: CancellationException) {
             trackedJobs.forEach { it.cancel() }
             withContext(NonCancellable) {

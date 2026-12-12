@@ -243,6 +243,7 @@ internal interface TaskDao {
             outputDataJson = :outputJson,
             finishedAt = :finishedAt
         WHERE id = :id
+          AND state = 'RUNNING'
         """,
     )
     suspend fun updateTaskStateAndOutput(
@@ -309,6 +310,7 @@ internal interface TaskDao {
             outputDataJson = :outputJson,
             progressDataJson = :progressJson
         WHERE id = :id
+          AND state = 'RUNNING'
         """,
     )
     suspend fun rescheduleTask(
@@ -330,6 +332,7 @@ internal interface TaskDao {
             scheduledAt = :scheduledAt,
             progressDataJson = :progressJson
         WHERE id = :id
+          AND state = 'RUNNING'
         """,
     )
     suspend fun scheduleRetry(

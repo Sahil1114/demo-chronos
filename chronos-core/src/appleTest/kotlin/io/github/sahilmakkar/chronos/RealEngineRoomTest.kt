@@ -24,6 +24,7 @@ import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
+import io.github.sahilmakkar.chronos.task.request.PeriodicTaskRequest
 import io.github.sahilmakkar.chronos.testing.FakeClock
 import io.github.sahilmakkar.chronos.worker.TaskWorker
 import io.github.sahilmakkar.chronos.worker.WorkerRegistry
@@ -299,6 +300,44 @@ class RealEngineRoomTest {
                 assertEquals(TaskState.SUCCEEDED, info?.state)
             } finally {
                 engine.closeAndAwait()
+            }
+        }
+
+    @Test
+    fun testIssue6CancelledTaskIsNotOverwrittenOrRevived() =
+        runBlocking {
+            val db = createInMemoryDb()
+            try {
+                val dao = db.taskDao()
+                val periodic =
+                    PeriodicTaskRequest
+                        .Builder(FastRoomWorker::class, repeatInterval = 15.minutes)
+                        .build()
+                dao.insertTask(periodic.toEntity(scheduledAt = 1_000L).copy(state = TaskState.RUNNING))
+                dao.cancelTaskIfActive(id = periodic.id, finishedAt = 2_000L)
+
+                dao.rescheduleTask(
+                    id = periodic.id,
+                    state = TaskState.ENQUEUED,
+                    scheduledAt = 900_000L,
+                    runAttemptCount = 0,
+                    outputJson = "{}",
+                )
+                assertEquals(TaskState.CANCELLED, dao.getTask(periodic.id)?.state)
+
+                val oneTime = OneTimeTaskRequest.Builder(FastRoomWorker::class).build()
+                dao.insertTask(oneTime.toEntity(scheduledAt = 1_000L).copy(state = TaskState.RUNNING))
+                dao.cancelTaskIfActive(id = oneTime.id, finishedAt = 2_000L)
+
+                dao.updateTaskStateAndOutput(
+                    id = oneTime.id,
+                    state = TaskState.SUCCEEDED,
+                    outputJson = "{}",
+                    finishedAt = 3_000L,
+                )
+                assertEquals(TaskState.CANCELLED, dao.getTask(oneTime.id)?.state)
+            } finally {
+                db.close()
             }
         }
 }

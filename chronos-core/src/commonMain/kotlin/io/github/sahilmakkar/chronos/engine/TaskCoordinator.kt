@@ -20,7 +20,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -43,6 +45,8 @@ internal class TaskCoordinator(
     private val claimMutex = Mutex()
     private val startupMutex = Mutex()
     private var startupRecovered = false
+    private val slotFreedCounter = MutableStateFlow(0L)
+    internal var onSlotFreed: (() -> Unit)? = null
 
     suspend fun performStartupRecovery() {
         startupMutex.withLock {
@@ -79,26 +83,42 @@ internal class TaskCoordinator(
         activeTasks.cancelAll()
     }
 
+    suspend fun dispatchPendingTasks(): Int {
+        performStartupRecovery()
+        val batchJobs = claimAndLaunchBatch()
+        if (batchJobs.isNotEmpty()) {
+            wakeScheduler?.scheduleNextWake()
+        }
+        return batchJobs.size
+    }
+
     suspend fun runPendingTasks(): Int {
         performStartupRecovery()
         var totalExecuted = 0
-        val launchedByThisCall = mutableListOf<Job>()
+        val trackedJobs = mutableListOf<Job>()
         try {
             while (true) {
                 currentCoroutineContext().ensureActive()
+                val seenCounter = slotFreedCounter.value
                 val batchJobs = claimAndLaunchBatch()
-                if (batchJobs.isEmpty()) break
-                totalExecuted += batchJobs.size
-                launchedByThisCall.addAll(batchJobs)
-                batchJobs.joinAll()
+                if (batchJobs.isNotEmpty()) {
+                    totalExecuted += batchJobs.size
+                    trackedJobs.addAll(batchJobs)
+                }
+                trackedJobs.removeAll { it.isCompleted }
+                if (trackedJobs.isEmpty()) break
+                if (trackedJobs.none { it.isCompleted }) {
+                    slotFreedCounter.first { it != seenCounter }
+                }
+                trackedJobs.removeAll { it.isCompleted }
             }
             if (totalExecuted == 0) {
                 activeTasks.awaitAll()
             }
         } catch (e: CancellationException) {
-            launchedByThisCall.forEach { it.cancel() }
+            trackedJobs.forEach { it.cancel() }
             withContext(NonCancellable) {
-                launchedByThisCall.forEach { runCatching { it.join() } }
+                trackedJobs.forEach { runCatching { it.join() } }
             }
             throw e
         }
@@ -207,6 +227,8 @@ internal class TaskCoordinator(
                                     activeTasks.unregister(taskId = runningEntity.id, job = selfJob)
                                 }
                                 semaphore.release()
+                                slotFreedCounter.update { it + 1 }
+                                onSlotFreed?.invoke()
                             }
                         }
                     }

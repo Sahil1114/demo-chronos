@@ -33,6 +33,7 @@ internal class DueTimeLoop(
     fun start(coroutineScope: CoroutineScope) {
         val channel = Channel<Unit>(capacity = Channel.CONFLATED)
         wakeChannel = channel
+        coordinator.onSlotFreed = { triggerWake() }
 
         loopJob = coroutineScope.launch {
             val states = listOf(TaskState.ENQUEUED, TaskState.RETRYING)
@@ -40,7 +41,7 @@ internal class DueTimeLoop(
             launch {
                 for (unit in channel) {
                     try {
-                        coordinator.runPendingTasks()
+                        coordinator.dispatchPendingTasks()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
@@ -83,6 +84,7 @@ internal class DueTimeLoop(
     }
 
     fun stop() {
+        coordinator.onSlotFreed = null
         val job = loopJob
         loopJob = null
         wakeChannel?.close()
@@ -91,6 +93,7 @@ internal class DueTimeLoop(
     }
 
     suspend fun stopAndJoin() {
+        coordinator.onSlotFreed = null
         val job = loopJob
         loopJob = null
         wakeChannel?.close()

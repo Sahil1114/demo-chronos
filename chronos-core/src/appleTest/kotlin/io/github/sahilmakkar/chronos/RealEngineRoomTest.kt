@@ -30,6 +30,7 @@ import io.github.sahilmakkar.chronos.worker.TaskWorker
 import io.github.sahilmakkar.chronos.worker.WorkerRegistry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
@@ -136,6 +137,79 @@ class RealEngineRoomTest {
             } finally {
                 slowRelease.complete(Unit)
                 runCatching { slowPass?.await() }
+                db.close()
+            }
+        }
+
+    @Test
+    fun testIssue1FreedSlotClaimsNextTaskImmediatelyWithoutWaitingForLongTask() =
+        runBlocking {
+            val db = createInMemoryDb()
+            val slowStarted = CompletableDeferred<Unit>()
+            val slowRelease = CompletableDeferred<Unit>()
+            val shortDone = CompletableDeferred<Unit>()
+            val thirdDone = CompletableDeferred<Unit>()
+            var passJob: Deferred<Int>? = null
+            try {
+                val registry =
+                    WorkerRegistry().apply {
+                        register(BlockingGateWorker::class.qualifiedName!!) {
+                            BlockingGateWorker(it, slowStarted, slowRelease)
+                        }
+                        register(FastRoomWorker::class.qualifiedName!!) { input ->
+                            FastRoomWorker(input) {
+                                when (input.getString("tag")) {
+                                    "short" -> shortDone.complete(Unit)
+                                    "third" -> thirdDone.complete(Unit)
+                                }
+                            }
+                        }
+                    }
+
+                val coordinator =
+                    TaskCoordinator(
+                        db = db,
+                        taskExecutor = InProcessTaskExecutor(db = db, registry = registry),
+                        constraintProvider = ConstraintVerifier { true },
+                        clock = FakeClock(1_000L),
+                        maxConcurrentTasks = 2,
+                    )
+
+                val slowReq = OneTimeTaskRequest.Builder(BlockingGateWorker::class).build()
+                val shortReq =
+                    OneTimeTaskRequest
+                        .Builder(FastRoomWorker::class)
+                        .setInputData(taskDataOf("tag" to "short"))
+                        .build()
+                val thirdReq =
+                    OneTimeTaskRequest
+                        .Builder(FastRoomWorker::class)
+                        .setInputData(taskDataOf("tag" to "third"))
+                        .build()
+
+                db.taskDao().insertTasks(
+                    listOf(
+                        slowReq.toEntity(scheduledAt = 1_000L),
+                        shortReq.toEntity(scheduledAt = 1_000L),
+                        thirdReq.toEntity(scheduledAt = 1_000L),
+                    ),
+                )
+
+                passJob =
+                    async(Dispatchers.Default) {
+                        coordinator.runPendingTasks()
+                    }
+
+                withTimeout(2_000) { slowStarted.await() }
+                withTimeout(2_000) { shortDone.await() }
+                withTimeout(2_000) { thirdDone.await() }
+
+                assertFalse(slowRelease.isCompleted)
+                slowRelease.complete(Unit)
+                assertEquals(3, passJob.await())
+            } finally {
+                slowRelease.complete(Unit)
+                runCatching { passJob?.await() }
                 db.close()
             }
         }

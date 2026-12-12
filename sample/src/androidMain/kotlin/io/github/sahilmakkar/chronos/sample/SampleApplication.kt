@@ -8,7 +8,9 @@ import io.github.sahilmakkar.chronos.PlatformSupport
 import io.github.sahilmakkar.chronos.initialize
 import kotlin.time.Duration.Companion.days
 
-class SampleApplication : Application(), ChronosConfigProvider {
+class SampleApplication :
+    Application(),
+    ChronosConfigProvider {
     override val chronosConfig: ChronosConfig =
         ChronosConfig(
             maxConcurrentTasks = 4,

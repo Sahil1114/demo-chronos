@@ -33,11 +33,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.sahilmakkar.chronos.Chronos
 import io.github.sahilmakkar.chronos.graph
+import io.github.sahilmakkar.chronos.task.TaskGraph
 import io.github.sahilmakkar.chronos.task.constraints.EnvironmentConstraints
 import io.github.sahilmakkar.chronos.task.constraints.NetworkType
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.policy.BackoffPolicy
+import io.github.sahilmakkar.chronos.task.policy.DependentTaskPolicy
 import io.github.sahilmakkar.chronos.task.policy.ExistingTaskPolicy
+import io.github.sahilmakkar.chronos.task.policy.InputMerger
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
 import io.github.sahilmakkar.chronos.task.request.PeriodicTaskRequest
 import kotlinx.coroutines.launch
@@ -123,7 +126,15 @@ fun App(chronos: Chronos) {
 
                     Button(
                         onClick = {
-                            val fetch =
+                            val fetchJson =
+                                OneTimeTaskRequest
+                                    .Builder(workerClass = NetworkFetchWorker::class)
+                                    .setInputData(taskDataOf("url" to "https://httpbin.org/json"))
+                                    .setConstraints(
+                                        EnvironmentConstraints(requiredNetworkType = NetworkType.CONNECTED),
+                                    ).addTag(tag = "sample-task")
+                                    .build()
+                            val fetchUuid =
                                 OneTimeTaskRequest
                                     .Builder(workerClass = NetworkFetchWorker::class)
                                     .setInputData(taskDataOf("url" to "https://httpbin.org/uuid"))
@@ -134,7 +145,8 @@ fun App(chronos: Chronos) {
                             val persist =
                                 OneTimeTaskRequest
                                     .Builder(workerClass = FileComputeAndPersistWorker::class)
-                                    .setInputData(taskDataOf("fileName" to "chronos_artifact_uuid.txt"))
+                                    .setInputMerger(InputMerger.ArrayCreating)
+                                    .setInputData(taskDataOf("fileName" to "chronos_artifact_merged.txt"))
                                     .addTag(tag = "sample-task")
                                     .build()
                             val cleanup =
@@ -144,9 +156,12 @@ fun App(chronos: Chronos) {
                                     .addTag(tag = "sample-task")
                                     .build()
                             val graph =
-                                chronos
-                                    .graph(request = fetch)
-                                    .followedBy(request = persist)
+                                TaskGraph
+                                    .merge(
+                                        chronos.graph(request = fetchJson),
+                                        chronos.graph(request = fetchUuid),
+                                        onFailure = DependentTaskPolicy.CONTINUE_ON_FAILURE,
+                                    ).followedBy(request = persist)
                                     .followedBy(request = cleanup)
                             chronos.enqueue(
                                 name = "sync-pipeline",

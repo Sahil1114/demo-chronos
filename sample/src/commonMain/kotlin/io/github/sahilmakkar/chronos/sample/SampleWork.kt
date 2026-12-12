@@ -66,8 +66,10 @@ class FileComputeAndPersistWorker(
     inputData: TaskData,
 ) : TaskWorker(inputData = inputData) {
     override suspend fun doWork(): TaskResult {
+        val mergedPayloads = inputData.getStringList("payload")?.joinToString(separator = "\n---\n")
         val payload =
-            inputData.getString("payload")
+            mergedPayloads
+                ?: inputData.getString("payload")
                 ?: "Chronos default payload @ ${inputData.getString("tag") ?: "local"}"
         val fileName = inputData.getString("fileName") ?: "chronos_artifact_${payload.hashCode()}.txt"
 

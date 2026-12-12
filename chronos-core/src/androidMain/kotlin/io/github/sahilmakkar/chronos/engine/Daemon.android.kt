@@ -26,7 +26,14 @@ internal actual class Daemon actual constructor(
     private var appContext: Context? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var constraintReceiver: BroadcastReceiver? = null
-    private val dueTimeLoop = DueTimeLoop(db = db, coordinator = coordinator, clock = clock)
+    private var onError: (Throwable) -> Unit = {}
+    private val dueTimeLoop =
+        DueTimeLoop(
+            db = db,
+            coordinator = coordinator,
+            clock = clock,
+            onError = { error -> onError(error) },
+        )
 
     constructor(
         coroutineScope: CoroutineScope,
@@ -34,6 +41,7 @@ internal actual class Daemon actual constructor(
         db: ChronosDatabase,
         context: Context,
         clock: Clock = Clock.System,
+        onError: (Throwable) -> Unit = {},
     ) : this(
         coroutineScope = coroutineScope,
         coordinator = coordinator,
@@ -41,6 +49,7 @@ internal actual class Daemon actual constructor(
         clock = clock,
     ) {
         this.appContext = context.applicationContext
+        this.onError = onError
     }
 
     actual fun start() {

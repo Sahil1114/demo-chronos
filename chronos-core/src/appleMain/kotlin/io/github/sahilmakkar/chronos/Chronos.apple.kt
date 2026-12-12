@@ -42,6 +42,9 @@ internal fun buildIosChronos(
     val coroutineScope = CoroutineScope(context = SupervisorJob() + config.executorDispatcher)
     val db = createRoomDatabase(support = support)
     val mutationMutex = Mutex()
+    val onError: (Throwable) -> Unit = { error ->
+        println("Chronos: background scheduling error: ${error.message}")
+    }
     lateinit var daemon: Daemon
     val networkChecker =
         IosNetworkChecker(
@@ -77,6 +80,7 @@ internal fun buildIosChronos(
             db = db,
             scheduler = wakeScheduler,
             onStop = { networkChecker.stop() },
+            onError = onError,
         )
 
     val enqueuer =
@@ -86,6 +90,7 @@ internal fun buildIosChronos(
             coordinator = coordinator,
             wakeScheduler = wakeScheduler,
             mutationMutex = mutationMutex,
+            onError = onError,
         )
 
     val canceller =
@@ -95,6 +100,7 @@ internal fun buildIosChronos(
             coordinator = coordinator,
             wakeScheduler = wakeScheduler,
             mutationMutex = mutationMutex,
+            onError = onError,
         )
 
     val taskStore = RoomTaskStore(dao = db.taskDao())

@@ -1,5 +1,6 @@
 package io.github.sahilmakkar.chronos
 
+import android.util.Log
 import io.github.sahilmakkar.chronos.constraints.AndroidConstraintVerifier
 import io.github.sahilmakkar.chronos.engine.ChronosEngine
 import io.github.sahilmakkar.chronos.engine.Daemon
@@ -44,6 +45,9 @@ internal fun buildAndroidChronos(
     val db = createRoomDatabase(support = support)
     val wakeScheduler = AndroidJobWakeScheduler(context = appContext, db = db)
     val mutationMutex = Mutex()
+    val onError: (Throwable) -> Unit = { error ->
+        Log.e("Chronos", "Background scheduling error", error)
+    }
 
     val taskExecutor =
         InProcessTaskExecutor(
@@ -63,7 +67,14 @@ internal fun buildAndroidChronos(
             workerScope = coroutineScope,
         )
 
-    val daemon = Daemon(coroutineScope = coroutineScope, coordinator = coordinator, db = db, context = appContext)
+    val daemon =
+        Daemon(
+            coroutineScope = coroutineScope,
+            coordinator = coordinator,
+            db = db,
+            context = appContext,
+            onError = onError,
+        )
 
     val enqueuer =
         ChronosTaskEnqueuer(
@@ -72,6 +83,7 @@ internal fun buildAndroidChronos(
             coordinator = coordinator,
             wakeScheduler = wakeScheduler,
             mutationMutex = mutationMutex,
+            onError = onError,
         )
 
     val canceller =
@@ -81,6 +93,7 @@ internal fun buildAndroidChronos(
             coordinator = coordinator,
             wakeScheduler = wakeScheduler,
             mutationMutex = mutationMutex,
+            onError = onError,
         )
 
     val taskStore = RoomTaskStore(dao = db.taskDao())

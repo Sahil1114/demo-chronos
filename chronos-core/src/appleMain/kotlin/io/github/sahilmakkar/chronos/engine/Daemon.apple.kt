@@ -22,7 +22,14 @@ internal actual class Daemon actual constructor(
     private lateinit var scheduler: IosWakeScheduler
     private var onStopCallback: (() -> Unit)? = null
     private var batteryObserver: NSObjectProtocol? = null
-    private val dueTimeLoop = DueTimeLoop(db = db, coordinator = coordinator, clock = clock)
+    private var onError: (Throwable) -> Unit = {}
+    private val dueTimeLoop =
+        DueTimeLoop(
+            db = db,
+            coordinator = coordinator,
+            clock = clock,
+            onError = { error -> onError(error) },
+        )
 
     constructor(
         coroutineScope: CoroutineScope,
@@ -31,6 +38,7 @@ internal actual class Daemon actual constructor(
         scheduler: IosWakeScheduler,
         clock: Clock = Clock.System,
         onStop: (() -> Unit)? = null,
+        onError: (Throwable) -> Unit = {},
     ) : this(
         coroutineScope = coroutineScope,
         coordinator = coordinator,
@@ -39,6 +47,7 @@ internal actual class Daemon actual constructor(
     ) {
         this.scheduler = scheduler
         this.onStopCallback = onStop
+        this.onError = onError
     }
 
     private fun requireScheduler() =

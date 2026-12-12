@@ -1,6 +1,11 @@
 package io.github.sahilmakkar.chronos.task.constraints
 
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.plus
+import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
@@ -49,4 +54,18 @@ public data class TimeWindow(
             }
         }.getOrDefault(defaultValue = false)
     }
+
+    internal fun nextWindowOpenEpochMs(now: Instant): Long? =
+        runCatching {
+            if (contains(now)) return@runCatching now.toEpochMilliseconds()
+            val tz = TimeZone.of(zoneId = timeZone)
+            val local = now.toLocalDateTime(tz)
+            val targetDate =
+                if (local.hour < startHour) {
+                    local.date
+                } else {
+                    local.date.plus(1, DateTimeUnit.DAY)
+                }
+            LocalDateTime(targetDate, LocalTime(startHour, 0)).toInstant(tz).toEpochMilliseconds()
+        }.getOrNull()
 }

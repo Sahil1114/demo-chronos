@@ -1,5 +1,9 @@
 package io.github.sahilmakkar.chronos.scheduler
 
+import io.github.sahilmakkar.chronos.storage.WakeTaskCandidate
+import io.github.sahilmakkar.chronos.task.constraints.TimeWindow
+import kotlin.time.Instant
+
 /**
  * Common port interface for scheduling platform OS background wake triggers.
  *
@@ -27,4 +31,15 @@ internal interface WakeScheduler {
      * Called when all pending tasks are completed or cancelled, or when Chronos is shutting down.
      */
     fun cancelWake()
+}
+
+internal fun WakeTaskCandidate.effectiveWakeAtMs(now: Instant): Long {
+    val start = windowStartHour ?: return scheduledAt
+    val end = windowEndHour ?: return scheduledAt
+    val tz = windowTimeZone ?: return scheduledAt
+    val window =
+        runCatching { TimeWindow(startHour = start, endHour = end, timeZone = tz) }.getOrNull()
+            ?: return scheduledAt
+    val nextOpenMs = window.nextWindowOpenEpochMs(now = now) ?: return scheduledAt
+    return maxOf(scheduledAt, nextOpenMs)
 }

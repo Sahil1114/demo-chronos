@@ -91,17 +91,19 @@ internal class IosWakeScheduler(
             return
         }
 
-        val earliest = candidates.first()
-        val nowMs = clock.now().toEpochMilliseconds()
+        val now = clock.now()
+        val nowMs = now.toEpochMilliseconds()
+        val sorted = candidates.sortedBy { it.effectiveWakeAtMs(now) }
+        val earliest = sorted.first()
         val fastCandidate =
             if (earliest.hasConstraints()) {
-                candidates.firstOrNull { !it.hasConstraints() }
+                sorted.firstOrNull { !it.hasConstraints() }
             } else {
                 null
             }
         val target = fastCandidate ?: earliest
 
-        val dueInMs = target.scheduledAt - nowMs
+        val dueInMs = target.effectiveWakeAtMs(now) - nowMs
         val delaySec = if (dueInMs > 0) dueInMs / 1000.0 else RETRY_WAKE_SEC
 
         val useProcessing =

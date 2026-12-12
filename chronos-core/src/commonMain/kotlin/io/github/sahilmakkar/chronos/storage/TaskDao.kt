@@ -537,9 +537,19 @@ internal interface TaskDao {
 
     @Query(
         """
-        SELECT id, scheduledAt, networkType, requiresCharging, requiresBatteryNotLow, requiresStorageNotLow, requiresDeviceIdle, isExpedited
+        SELECT id, scheduledAt, networkType, requiresCharging, requiresBatteryNotLow, requiresStorageNotLow, requiresDeviceIdle, isExpedited,
+               windowStartHour, windowEndHour, windowTimeZone
         FROM tasks
         WHERE state IN (:states)
+          AND NOT EXISTS (
+              SELECT 1 FROM task_dependencies d
+              INNER JOIN tasks p ON p.id = d.parentTaskId
+              WHERE d.childTaskId = tasks.id
+                AND NOT (
+                    p.state = 'SUCCEEDED'
+                    OR (p.state = 'FAILED' AND d.chainFailurePolicy = 'CONTINUE_ON_FAILURE')
+                )
+          )
         ORDER BY scheduledAt ASC
         """,
     )

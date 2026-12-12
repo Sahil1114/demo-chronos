@@ -46,12 +46,14 @@ internal class AndroidJobWakeScheduler(
                 return
             }
 
-            val earliest = candidates.first()
-            val nowMs = clock.now().toEpochMilliseconds()
+            val now = clock.now()
+            val nowMs = now.toEpochMilliseconds()
+            val sorted = candidates.sortedBy { it.effectiveWakeAtMs(now) }
+            val earliest = sorted.first()
 
             val primaryJobId = PRIMARY_JOB_IDS.firstOrNull { it !in activeIds }
             if (primaryJobId != null) {
-                scheduleCandidate(jobId = primaryJobId, candidate = earliest, nowMs = nowMs)
+                scheduleCandidate(jobId = primaryJobId, candidate = earliest, wakeAtMs = earliest.effectiveWakeAtMs(now), nowMs = nowMs)
                 PRIMARY_JOB_IDS
                     .filter { it != primaryJobId && it !in activeIds }
                     .forEach { jobScheduler.cancel(it) }
@@ -59,7 +61,7 @@ internal class AndroidJobWakeScheduler(
 
             val fastCandidate =
                 if (earliest.hasConstraints()) {
-                    candidates.firstOrNull { !it.hasConstraints() }
+                    sorted.firstOrNull { !it.hasConstraints() }
                 } else {
                     null
                 }
@@ -67,7 +69,7 @@ internal class AndroidJobWakeScheduler(
             if (fastCandidate != null) {
                 val fastJobId = FAST_JOB_IDS.firstOrNull { it !in activeIds }
                 if (fastJobId != null) {
-                    scheduleCandidate(jobId = fastJobId, candidate = fastCandidate, nowMs = nowMs)
+                    scheduleCandidate(jobId = fastJobId, candidate = fastCandidate, wakeAtMs = fastCandidate.effectiveWakeAtMs(now), nowMs = nowMs)
                     FAST_JOB_IDS
                         .filter { it != fastJobId && it !in activeIds }
                         .forEach { jobScheduler.cancel(it) }
@@ -83,9 +85,10 @@ internal class AndroidJobWakeScheduler(
     private fun scheduleCandidate(
         jobId: Int,
         candidate: WakeTaskCandidate,
+        wakeAtMs: Long,
         nowMs: Long,
     ) {
-        val delayMs = maxOf(a = 0L, b = candidate.scheduledAt - nowMs)
+        val delayMs = maxOf(a = 0L, b = wakeAtMs - nowMs)
         val networkType =
             when (candidate.networkType) {
                 NetworkType.CONNECTED -> JobInfo.NETWORK_TYPE_ANY

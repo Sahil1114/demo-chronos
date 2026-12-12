@@ -116,6 +116,9 @@ internal data class WakeTaskCandidate(
     val requiresStorageNotLow: Boolean,
     val requiresDeviceIdle: Boolean,
     val isExpedited: Boolean = false,
+    val windowStartHour: Int? = null,
+    val windowEndHour: Int? = null,
+    val windowTimeZone: String? = null,
 )
 
 /**

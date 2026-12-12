@@ -6,11 +6,14 @@ import io.github.sahilmakkar.chronos.engine.DueTimeLoop
 import io.github.sahilmakkar.chronos.engine.TaskCoordinator
 import io.github.sahilmakkar.chronos.executor.InProcessTaskExecutor
 import io.github.sahilmakkar.chronos.port.ConstraintVerifier
+import io.github.sahilmakkar.chronos.scheduler.effectiveWakeAtMs
 import io.github.sahilmakkar.chronos.storage.ChronosDatabase
+import io.github.sahilmakkar.chronos.storage.TaskDependencyEntity
 import io.github.sahilmakkar.chronos.storage.mapper.toEntity
 import io.github.sahilmakkar.chronos.task.TaskResult
 import io.github.sahilmakkar.chronos.task.TaskState
 import io.github.sahilmakkar.chronos.task.constraints.EnvironmentConstraints
+import io.github.sahilmakkar.chronos.task.constraints.TimeWindow
 import io.github.sahilmakkar.chronos.task.model.TaskData
 import io.github.sahilmakkar.chronos.task.model.taskDataOf
 import io.github.sahilmakkar.chronos.task.request.OneTimeTaskRequest
@@ -19,7 +22,6 @@ import io.github.sahilmakkar.chronos.worker.TaskWorker
 import io.github.sahilmakkar.chronos.worker.WorkerRegistry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
@@ -30,9 +32,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 private class BlockingGateWorker(
     inputData: TaskData,
@@ -180,6 +184,61 @@ class RealEngineRoomTest {
             } finally {
                 loop.stopAndJoin()
                 loopScope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun testIssue3WakeCandidatesExcludeDependencyBlockedChildren() =
+        runBlocking {
+            val db = createInMemoryDb()
+            try {
+                val parent = OneTimeTaskRequest.Builder(FastRoomWorker::class).build()
+                val child = OneTimeTaskRequest.Builder(FastRoomWorker::class).build()
+
+                db.taskDao().insertChain(
+                    tasks =
+                        listOf(
+                            parent.toEntity(scheduledAt = 5_000L),
+                            child.toEntity(scheduledAt = 1_000L),
+                        ),
+                    tags = emptyList(),
+                    dependencies =
+                        listOf(
+                            TaskDependencyEntity(
+                                parentTaskId = parent.id,
+                                childTaskId = child.id,
+                            ),
+                        ),
+                )
+
+                val candidates = db.taskDao().getWakeCandidates(listOf(TaskState.ENQUEUED, TaskState.RETRYING))
+                assertEquals(listOf(parent.id), candidates.map { it.id })
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun testIssue3TimeWindowDelaysUntilWindowOpens() =
+        runBlocking {
+            val db = createInMemoryDb()
+            try {
+                val now = Instant.parse("2026-01-01T00:30:00Z")
+                val expectedOpen = Instant.parse("2026-01-01T02:00:00Z").toEpochMilliseconds()
+                val req =
+                    OneTimeTaskRequest
+                        .Builder(FastRoomWorker::class)
+                        .setConstraints(
+                            EnvironmentConstraints(
+                                allowedTimeWindow = TimeWindow(startHour = 2, endHour = 6, timeZone = "UTC"),
+                            ),
+                        ).build()
+                db.taskDao().insertTask(req.toEntity(scheduledAt = now.toEpochMilliseconds() - 5_000L))
+
+                val candidate = db.taskDao().getWakeCandidates(listOf(TaskState.ENQUEUED)).single()
+                assertEquals(expectedOpen, candidate.effectiveWakeAtMs(now))
+            } finally {
                 db.close()
             }
         }

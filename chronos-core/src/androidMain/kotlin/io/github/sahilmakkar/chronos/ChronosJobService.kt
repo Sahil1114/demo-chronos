@@ -40,10 +40,12 @@ public class ChronosJobService : JobService() {
                                         config = provider.chronosConfig,
                                     )
                                 } else {
-                                    return@launch
+                                    null
                                 }
                             }
-                        chronos.runPendingTasksNow()
+                        if (chronos != null) {
+                            chronos.runPendingTasksNow()
+                        }
                         false
                     } catch (e: CancellationException) {
                         throw e
